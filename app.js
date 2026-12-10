@@ -10,6 +10,31 @@
   const SAVE = 'razborka_v3';
   let me = 'u1';
 
+  /* Telegram: полный экран, безопасные отступы */
+  (function telegram() {
+    const tg = window.Telegram && window.Telegram.WebApp;
+    if (!tg) return;
+    try {
+      tg.ready();
+      tg.expand();
+      if (tg.disableVerticalSwipes) tg.disableVerticalSwipes();
+      if (tg.setHeaderColor) tg.setHeaderColor('#0b0c0e');
+      if (tg.setBackgroundColor) tg.setBackgroundColor('#0b0c0e');
+      if (tg.setBottomBarColor) tg.setBottomBarColor('#0b0c0e');
+
+      const applyInsets = () => {
+        const top = ((tg.contentSafeAreaInset && tg.contentSafeAreaInset.top) || 0) +
+                    ((tg.safeAreaInset && tg.safeAreaInset.top) || 0);
+        const bottom = ((tg.contentSafeAreaInset && tg.contentSafeAreaInset.bottom) || 0) +
+                       ((tg.safeAreaInset && tg.safeAreaInset.bottom) || 0);
+        document.documentElement.style.setProperty('--tg-top', top + 'px');
+        document.documentElement.style.setProperty('--tg-bottom', bottom + 'px');
+      };
+      applyInsets();
+      if (tg.onEvent) tg.onEvent('viewportChanged', applyInsets);
+    } catch (e) { /* ignore */ }
+  })();
+
   const ui = {
     tab: 'delivery',
     filter: 'all',
@@ -102,12 +127,15 @@
   function carArt(modelId, cls = '') {
     const m = D.modelById(modelId);
     if (!m) return '';
-    const src = window.RAZBORKA ? RAZBORKA.car(m.id) : '';
+    const full = `assets/cars/${m.id}.png`;
+    const big = cls.includes('big') || cls.includes('hero');
+    const src = big ? full : `assets/cars/thumbs/${m.id}.webp`;
     return `<div class="car-art ${cls}">
       ${carSVG(m)}
-      <img class="car-photo" src="${src}" alt="" loading="lazy"
+      <img class="car-photo" src="${src}" alt="" decoding="async"
+           ${big ? 'fetchpriority="high"' : 'loading="lazy"'}
            onload="var b=this.parentNode.querySelector('.bp'); if(b) b.style.display='none';"
-           onerror="this.remove()">
+           onerror="this.onerror=null;this.src='${full}';">
     </div>`;
   }
 

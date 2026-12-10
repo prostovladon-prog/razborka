@@ -40,7 +40,7 @@ h1, h2 { margin: 0; font-weight: 800; letter-spacing: -.02em; }
   max-width: 480px;
   margin: 0 auto;
   min-height: 100dvh;
-  padding-bottom: calc(var(--nav) + env(safe-area-inset-bottom) + 24px);
+  padding-bottom: calc(var(--nav) + env(safe-area-inset-bottom) + var(--tg-bottom, 0px) + 24px);
   background:
     radial-gradient(120% 60% at 50% -10%, rgba(242,193,78,.09), transparent 60%),
     radial-gradient(90% 50% at 90% 110%, rgba(255,107,61,.06), transparent 60%),
@@ -74,7 +74,7 @@ body[data-tab="top"]     .phone::before { background-image: url("assets/bg/bg-to
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: calc(12px + env(safe-area-inset-top)) 16px 12px;
+  padding: calc(12px + var(--tg-top, 0px) + env(safe-area-inset-top)) 16px 12px;
   background: linear-gradient(180deg, rgba(8,9,11,.94), rgba(8,9,11,.6) 70%, transparent);
   backdrop-filter: blur(10px);
 }
@@ -664,7 +664,7 @@ body[data-tab="top"]     .phone::before { background-image: url("assets/bg/bg-to
   display: grid;
   grid-template-columns: repeat(5, 1fr);
   gap: 0;
-  padding: 8px 6px calc(8px + env(safe-area-inset-bottom));
+  padding: 8px 6px calc(8px + env(safe-area-inset-bottom) + var(--tg-bottom, 0px));
   background: rgba(10,11,14,.96);
   backdrop-filter: blur(16px);
   border-top: 1px solid var(--line);

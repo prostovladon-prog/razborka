@@ -38,6 +38,7 @@ function scheduleSave() {
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg',
+  '.webp': 'image/webp',
   '.svg': 'image/svg+xml', '.json': 'application/json', '.md': 'text/markdown; charset=utf-8',
   '.woff2': 'font/woff2',
 };
@@ -164,9 +165,10 @@ function serveStatic(req, res) {
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404); return res.end('not found'); }
     const ext = path.extname(file).toLowerCase();
+    const isImg = ['.png', '.jpg', '.webp', '.svg'].includes(ext);
     res.writeHead(200, {
       'content-type': MIME[ext] || 'application/octet-stream',
-      'cache-control': ext === '.png' ? 'public, max-age=86400' : 'no-cache',
+      'cache-control': isImg ? 'public, max-age=31536000, immutable' : 'no-cache',
     });
     res.end(data);
   });
