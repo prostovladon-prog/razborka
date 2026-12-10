@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# Подключает домен к уже работающей игре на порту 8091.
-# Не трогает другие сайты: свой файл, проверка конфликта, nginx -t.
+# Подключает домен к уже работающей игре.
+# Поддерживает sites-available/sites-enabled и conf.d. Не трогает другие сайты.
 #
-# Запуск:
-#   sudo DOMAIN=307424.hosted-by-kvmka.com ./deploy/add-domain.sh
+#   sudo DOMAIN=razborka.77-221-147-102.sslip.io ./deploy/add-domain.sh
 set -euo pipefail
 
 DOMAIN="${DOMAIN:-}"
@@ -15,32 +14,49 @@ die() { echo "ОШИБКА: $*" >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "нужен root"
 [ -n "$DOMAIN" ] || die "укажи DOMAIN=..."
-[ -d "$APP_DIR" ] || die "нет $APP_DIR — сначала установи игру"
-[ -f "/etc/nginx/sites-available/${SERVICE}.conf" ] && die "конфиг ${SERVICE}.conf уже есть — домен уже подключён?"
+[ -d "$APP_DIR" ] || die "нет $APP_DIR"
+command -v nginx >/dev/null 2>&1 || die "nginx не установлен. Проверь, что обслуживает 443: ss -ltnp | grep :443"
 
-# домен не должен использоваться другим сайтом
-if grep -Rqs "server_name[^;]*${DOMAIN}" /etc/nginx/sites-enabled/; then
-  die "домен ${DOMAIN} уже занят другим сайтом — выбери другой"
+# порт игры должен отвечать
+curl -fsS "http://127.0.0.1:${PORT}/api/health" >/dev/null \
+  || die "игра не отвечает на ${PORT}: systemctl status ${SERVICE}"
+
+# куда класть конфиг
+if [ -d /etc/nginx/sites-available ]; then
+  CONF="/etc/nginx/sites-available/${SERVICE}.conf"
+  LINK="/etc/nginx/sites-enabled/${SERVICE}.conf"
+else
+  mkdir -p /etc/nginx/conf.d
+  CONF="/etc/nginx/conf.d/${SERVICE}.conf"
+  LINK=""
+fi
+[ -e "$CONF" ] && die "конфиг $CONF уже есть"
+
+if grep -Rqs "server_name[^;]*${DOMAIN}" /etc/nginx/sites-enabled /etc/nginx/conf.d 2>/dev/null; then
+  die "домен ${DOMAIN} уже занят другим сайтом"
 fi
 
-# порт должен отвечать
-curl -fsS "http://127.0.0.1:${PORT}/api/health" >/dev/null \
-  || die "игра не отвечает на ${PORT} — сначала подними сервис"
-
-echo "== nginx config"
+echo "== конфиг: $CONF"
 sed -e "s/__DOMAIN__/${DOMAIN}/" -e "s/__PORT__/${PORT}/" \
-  "$APP_DIR/deploy/nginx-subdomain.tpl" > "/etc/nginx/sites-available/${SERVICE}.conf"
-ln -s "/etc/nginx/sites-available/${SERVICE}.conf" "/etc/nginx/sites-enabled/${SERVICE}.conf"
+  "$APP_DIR/deploy/nginx-subdomain.tpl" > "$CONF"
+if [ -n "$LINK" ]; then
+  mkdir -p /etc/nginx/sites-enabled
+  ln -sf "$CONF" "$LINK"
+fi
 
 if ! nginx -t; then
-  rm -f "/etc/nginx/sites-enabled/${SERVICE}.conf" "/etc/nginx/sites-available/${SERVICE}.conf"
+  rm -f "$CONF" "$LINK"
   die "nginx -t не прошёл — конфиг удалён, другие сайты целы"
 fi
-
 systemctl reload nginx
+
 echo "OK: http://${DOMAIN}"
 
-echo
-echo "HTTPS:"
-echo "  certbot --nginx -d ${DOMAIN}"
-echo "В BotFather: /setdomain -> https://${DOMAIN}"
+if command -v certbot >/dev/null 2>&1; then
+  echo "HTTPS: certbot --nginx -d ${DOMAIN}"
+else
+  echo "certbot не установлен. Поставь:"
+  echo "  apt install -y certbot python3-certbot-nginx"
+  echo "  certbot --nginx -d ${DOMAIN}"
+fi
+echo "BotFather: /setdomain -> https://${DOMAIN}"
