@@ -3,7 +3,7 @@
   'use strict';
 
   const D = window.RazborkaData;
-  const S = window.RazborkaServer.createServer();
+  const S = window.RazborkaServer.createServer({ testFixtures: false });
   const $ = (s, r = document) => r.querySelector(s);
   const fmt = (n) => new Intl.NumberFormat('ru-RU').format(Math.round(n || 0));
 
@@ -67,26 +67,70 @@
       if (raw) {
         const st = JSON.parse(raw);
         if (st.db) S.importState(st);
-        if (st.me && S.user(st.me) && !S.user(st.me).isDemo) me = st.me;
       }
     } catch (e) { /* ignore */ }
     if (!S.user(me)) S.seed();
   })();
 
   const save = () => {
+    if (remote) return;
     try { localStorage.setItem(SAVE, JSON.stringify(Object.assign({ me }, S.exportState()))); }
     catch (e) { /* ignore */ }
   };
 
-  const snap = () => S.snapshot(me);
-  const play = async (method, value) => S[method](me, value);
+  const initData = window.Telegram?.WebApp?.initData;
+  let remote = null;
+  let remoteClock = 0;
+  let pending = false;
+  const snap = () => remote?.player || S.snapshot(me);
+  const now = () => remote ? remote.player.now + Date.now() - remoteClock : S.now();
+  const prefs = () => remote?.player || S.user(me);
+  const lotsFor = (filter = {}) => remote ? remote.lots.filter(lot =>
+    (!filter.modelId || lot.model.id === filter.modelId) &&
+    (!filter.max || lot.startPrice <= filter.max) &&
+    (!filter.minCondition || lot.condition >= filter.minCondition)) : S.lots(filter);
+
+  async function requestGame(action, value) {
+    const response = await fetch('/api/game', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'tma ' + initData },
+      body: JSON.stringify({ action, value }),
+      signal: AbortSignal.timeout(5000),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Сервер временно недоступен');
+    remote = data.view;
+    remoteClock = Date.now();
+    me = remote.player.userId;
+    if (action === 'setNickname' || action === 'session') {
+      try {
+        localStorage.setItem('razborka_profile:' + me, JSON.stringify({
+          name: remote.player.name, nicknameSet: remote.player.nicknameSet,
+        }));
+      } catch { /* storage may be disabled */ }
+    }
+    return data;
+  }
+
+  async function play(method, value) {
+    if (!remote) {
+      if (['setNickname', 'finishTutorial', 'markNotificationsRead'].includes(method)) {
+        return S[method](me, value);
+      }
+      return S[method](value);
+    }
+    if (pending) throw new Error('Пожалуйста, дождись ответа сервера');
+    pending = true;
+    try { return (await requestGame(method, value)).result; }
+    finally { pending = false; }
+  }
   const escapeText = value => String(value).replace(/[&<>"']/g, c => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   })[c]);
 
   /* ── утилиты ──────────────────────────────────────── */
   function timeLeft(ts) {
-    const ms = ts - S.now();
+    const ms = ts - now();
     if (ms <= 0) return 'завершены';
     const s = Math.floor(ms / 1000);
     const m = Math.floor(s / 60);
@@ -240,7 +284,7 @@
   function renderCatalog() {
     const s = snap();
     const owned = new Set(s.cars.map(c => c.modelId));
-    const available = new Set(S.lots({}).map(l => l.model.id));
+    const available = new Set(lotsFor({}).map(l => l.model.id));
     s.cars.forEach(c => available.add(c.modelId));
 
     const q = (ui.q || '').trim().toLowerCase();
@@ -332,7 +376,7 @@
 
         ${filtered.length > list.length ? `<button class="cta ghost" data-more="1">
           Показать ещё ${Math.min(24, filtered.length - list.length)}
-        </button>` : `<p class="hint">Лотов на рынке: ${S.lots({}).length} · ставки в игровой валюте</p>`}
+        </button>` : `<p class="hint">Лотов на рынке: ${lotsFor({}).length} · ставки в игровой валюте</p>`}
       </section>`;
   }
 
@@ -357,7 +401,7 @@
     const m = D.modelById(id);
     const s = snap();
     const mine = s.cars.find(c => c.modelId === id);
-    const lots = S.lots({ modelId: id });
+    const lots = lotsFor({ modelId: id });
     const watching = s.watch.includes(id);
     const years = m.years || [m.year, m.year];
 
@@ -430,13 +474,13 @@
     sheet('');
     draw();
 
-    $('#sheetBody').onclick = (e) => {
+    $('#sheetBody').onclick = async (e) => {
       const p = e.target.closest('[data-slotpick]');
       if (p) { slot = p.dataset.slotpick; draw(); return; }
       const c = e.target.closest('[data-claim]');
       if (c && slot) {
         try {
-          const res = S.claimStarter({ userId: me, modelId, slotKey: slot, key: `st:${me}:${modelId}` });
+          const res = await play('claimStarter', { userId: me, modelId, slotKey: slot, key: `st:${me}:${modelId}` });
           save(); closeSheet();
           ui.activeCar = res.car.id;
           go('project');
@@ -448,7 +492,7 @@
 
   /* ── привоз ───────────────────────────────────────── */
   function renderDelivery() {
-    S.refreshDeliveries(me, 3);
+    if (!remote) S.refreshDeliveries(me, 3);
     const s = snap();
     const dream = s.watch[0] ? D.modelById(s.watch[0]) : null;
 
@@ -508,7 +552,7 @@
   }
 
   function startStrip(id) {
-    const d = S.deliveries(me).find(x => x.id === id);
+    const d = snap().deliveries.find(x => x.id === id);
     if (!d) { toast('Биток уже разобран'); return; }
 
     const total = d.slots.length;
@@ -567,10 +611,10 @@
       }
     };
 
-    const finish = (h) => {
+    const finish = async (h) => {
       stopStripAnim();
       try {
-        const res = S.stripCar({ userId: me, deliveryId: id, hits: h, key: `strip:${me}:${id}` });
+        const res = await play('stripCar', { userId: me, deliveryId: id, hits: h, key: `strip:${me}:${id}` });
         save();
         stripResult(d, res, total);
       } catch (e) {
@@ -692,9 +736,9 @@
 
     openConfirm('Установить деталь?',
       `${p.name}<br>на ${model.brand} ${model.name}, слот «${slotName}».`,
-      'Установить', () => {
+      'Установить', async () => {
         try {
-          S.installPart({ userId: me, carId: car.id, slotKey, partId, key: `inst:${car.id}:${slotKey}:${partId}` });
+          await play('installPart', { userId: me, carId: car.id, slotKey, partId, key: `inst:${car.id}:${slotKey}:${partId}` });
           save(); closeSheet(); render(); toast('Деталь установлена');
         } catch (e) { errToast(e); }
       });
@@ -725,7 +769,7 @@
         <div class="ref-card">
           <div class="ref-top">
             <b>${s.invite.code}</b>
-            <button class="mini gold" data-share="1">Пригласить</button>
+            <button class="mini gold" data-share="1" ${remote ? '' : 'disabled'}>Пригласить</button>
           </div>
           <p class="ref-line">
             +${Math.round(s.invite.bonus * 100)}% к продажам ·
@@ -734,6 +778,10 @@
           ${s.invite.friends.length ? `<div class="ref-friends">
             ${s.invite.friends.map(f => `<span class="pill">${escapeText(f.name)}</span>`).join('')}
           </div>` : ''}
+          ${s.invite.pending.length ? `<p class="ref-line">Ждут первой сборки: ${s.invite.pending.map(f => escapeText(f.name)).join(', ')}</p>` : ''}
+          <p class="ref-line">${remote
+            ? 'После первой сборки: другу 15 000 ₽, тебе 5 000 ₽. Вехи: 3 друга — 50 000 ₽, 5 — 100 000 ₽, 10 — звание «БРИГАДИР».'
+            : 'Открой игру в Telegram, чтобы приглашать друзей и получать награды.'}</p>
         </div>
 
         <h3 class="sect">Машины</h3>
@@ -777,7 +825,7 @@
 
         ${myListings.length ? `<h3 class="sect">Мои объявления</h3>
           ${myListings.map(l => `<div class="order-row">
-            <div class="slot-txt"><b>${D.partById(S.getPart(l.partId).defId).name}</b>
+            <div class="slot-txt"><b>${D.partById((remote?.parts.find(p => p.partId === l.partId) || S.getPart(l.partId) || {}).defId)?.name || "Деталь"}</b>
             <small>${fmt(l.price)} ₽ · ${l.status === 'open' ? 'продаётся' : 'продано'}</small></div>
           </div>`).join('')}` : ''}
 
@@ -827,7 +875,7 @@
     const s = snap();
     const c = s.cars.find(x => x.id === carId);
     if (!c) return;
-    const commission = S.db.config.commission;
+    const commission = snap().config.commission;
     const start = Math.max(1000, Math.round(c.value * 0.6 / 1000) * 1000);
 
     sheet(`
@@ -859,9 +907,9 @@
     priceEl.addEventListener('input', fee);
     fee();
 
-    $('#lotGo').onclick = () => {
+    $('#lotGo').onclick = async () => {
       try {
-        S.listCar({
+        await play('listCar', {
           userId: me, carId,
           price: Number(priceEl.value), step: Number(stepEl.value), minutes: Number(minsEl.value),
           key: `lc:${me}:${carId}:${Date.now()}`,
@@ -900,9 +948,9 @@
     </button>`;
 
   function renderLots() {
-    S.refreshSystemLots(4);
+    if (!remote) S.refreshSystemLots(4);
     const f = ui.lotFilter;
-    const lots = S.lots({ modelId: f.model, max: f.max, minCondition: f.cond });
+    const lots = lotsFor({ modelId: f.model, max: f.max, minCondition: f.cond });
     const s = snap();
     const dream = s.watch[0];
 
@@ -961,10 +1009,12 @@
 
   function openLot(lotId) {
     const s = snap();
-    const l = S.lotView(S.db.lots[lotId], me);
+    const record = S.db.lots[lotId];
+    const l = remote ? remote.lots.find(lot => lot.id === lotId) : record && S.lotView(record, me);
+    if (!l) { toast("Лот уже закрыт"); return; }
     const m = l.model;
     const parts = ((l.spec && l.spec.slots) || []).filter(p => p.partName);
-    const closed = l.status !== 'open' || S.now() >= l.endsAt;
+    const closed = l.status !== 'open' || now() >= l.endsAt;
     const iWin = l.winnerId === me;
     const leader = l.leaderId === me;
 
@@ -989,7 +1039,7 @@
       ${carArt(m.id, 'big')}
       <div class="sheet-head">
         <div class="lot-top">
-          <span class="badge ${l.isSystem ? 'sys' : 'user'}">${l.isSystem ? 'РАЗБОРКА' : 'ПРОДАВЕЦ: ' + l.sellerName}</span>
+          <span class="badge ${l.isSystem ? 'sys' : 'user'}">${l.isSystem ? 'РАЗБОРКА' : 'ПРОДАВЕЦ: '  + escapeText(l.sellerName)}</span>
           <span class="lot-time" data-ts="${l.endsAt}">${timeLeft(l.endsAt)}</span>
         </div>
         <h2>${m.brand} ${m.name}</h2>
@@ -1042,11 +1092,11 @@
     };
 
     const btn = $('#bidBtn');
-    if (btn && !leader) btn.onclick = () => {
+    if (btn && !leader) btn.onclick = async () => {
       const amount = Math.round(Number(input.value) || 0);
       btn.disabled = true;
       try {
-        S.placeBid({ userId: me, lotId: l.id, amount, key: `bid:${me}:${l.id}:${amount}:${Date.now()}` });
+        await play('placeBid', { userId: me, lotId: l.id, amount, key: `bid:${me}:${l.id}:${amount}:${Date.now()}` });
         save();
         toast('Ставка принята');
         render();
@@ -1062,7 +1112,7 @@
     const s = snap();
     const model = ui.activeCar ? (s.cars.find(c => c.id === ui.activeCar) || {}).modelId : null;
     const m = model ? D.modelById(model) : null;
-    const list = S.partListings({ slot: ui.partSlot });
+    const list = remote ? remote.parts.filter(p => !ui.partSlot || p.slot === ui.partSlot) : S.partListings({ slot: ui.partSlot });
 
     $('#marketBody').innerHTML = `
       <div class="filters">
@@ -1080,7 +1130,7 @@
             <span class="slot-ic">${partIcon(p.slot)}</span>
             <div class="slot-txt">
               <b>${p.name}</b>
-              <small>${p.slotName} · ${p.quality === 2 ? 'идеал' : 'рабочая'} · ${p.isSystem ? 'Разборка' : p.sellerName}</small>
+              <small>${p.slotName} · ${p.quality === 2 ? 'идеал' : 'рабочая'} · ${p.isSystem ? 'Разборка' : escapeText(p.sellerName)}</small>
               ${fits === false ? `<small class="bad">не подходит для ${m.name}</small>` : ''}
             </div>
             <div class="part-buy">
@@ -1100,7 +1150,7 @@
 
     const row = (o) => `<button class="offer-row" data-offer="${o.id}">
       <div class="slot-txt">
-        <b>${o.incoming ? `От ${o.fromName}` : `Для ${o.toName}`}</b>
+        <b>${o.incoming ? `От ${escapeText(o.fromName)}` : `Для ${escapeText(o.toName)}`}</b>
         <small>Отдаю ${o.give.cars.length + o.give.parts.length} + ${fmt(o.give.money)} ₽ · получаю ${o.want.cars.length + o.want.parts.length} + ${fmt(o.want.money)} ₽</small>
       </div>
       <span class="status ${o.status}">${statusName(o.status)}</span>
@@ -1162,7 +1212,7 @@
     sheet(`
       <div class="sheet-head">
         <span class="tier">ОБМЕН · ${statusName(o.status)}</span>
-        <h2>${o.incoming ? o.fromName : o.toName}</h2>
+        <h2>${escapeText(o.incoming ? o.fromName : o.toName)}</h2>
         <p class="year">версия ${o.version} · до ${new Date(o.expiresAt).toLocaleString('ru-RU', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })}</p>
       </div>
       ${side('Отдаю', o.give)}
@@ -1190,7 +1240,7 @@
   /* ── топ ──────────────────────────────────────────── */
   function renderTop() {
     const s = snap();
-    const rows = S.leaderboard();
+    const rows = remote?.leaders || S.leaderboard();
     $('#view').innerHTML = `
       <section class="top-screen">
         <h1 class="page">Топ</h1>
@@ -1213,7 +1263,7 @@
   }
 
   /* ── уведомления ──────────────────────────────────── */
-  function openNotifications() {
+  async function openNotifications() {
     const s = snap();
     const list = s.notifications.slice().reverse();
     const groups = {};
@@ -1233,13 +1283,13 @@
         <div class="notif-group">
           <div class="notif-type">${typeName(k)} · ${groups[k].length}</div>
           ${groups[k].map(n => `<div class="notif">
-            <div class="notif-body"><b>${n.title}</b><small>${n.text}</small></div>
+            <div class="notif-body"><b>${escapeText(n.title)}</b><small>${escapeText(n.text)}</small></div>
             ${action(n)}
           </div>`).join('')}
         </div>`).join('') : '<p class="muted">Пока тихо. Ставки и обмены появятся здесь.</p>'}
     `);
 
-    S.markNotificationsRead(me);
+    try { await play('markNotificationsRead'); } catch (error) { errToast(error); }
     save();
     refreshHeader();
   }
@@ -1262,7 +1312,7 @@
   }
 
   /* ── события ──────────────────────────────────────── */
-  document.addEventListener('click', (e) => {
+  document.addEventListener('click', async (e) => {
     const t = e.target;
 
     const tab = t.closest('.tab');
@@ -1306,7 +1356,8 @@
     const w = t.closest('[data-watch]');
     if (w) {
       const modelId = w.dataset.watch;
-      S.watch({ userId: me, modelId });
+      try { await play('watch', { userId: me, modelId, key: 'watch:' + Date.now() }); }
+      catch (error) { errToast(error); return; }
       save();
       openModel(modelId);
       toast('Список желаемого обновлён');
@@ -1322,7 +1373,7 @@
     const insp = t.closest('[data-inspect]');
     if (insp) {
       try {
-        S.inspect({ userId: me, deliveryId: insp.dataset.inspect, key: `ins:${me}:${insp.dataset.inspect}` });
+        await play('inspect', { userId: me, deliveryId: insp.dataset.inspect, key: `ins:${me}:${insp.dataset.inspect}` });
         save(); render(); toast('Диагностика готова');
       } catch (e) { errToast(e); }
       return;
@@ -1331,7 +1382,7 @@
     const srv = t.closest('[data-service]');
     if (srv) {
       try {
-        S.payService({ userId: me, carId: srv.dataset.service, key: `srv:${me}:${srv.dataset.service}:${Date.now()}` });
+        await play('payService', { userId: me, carId: srv.dataset.service, key: `srv:${me}:${srv.dataset.service}:${Date.now()}` });
         save(); render(); toast('Сервис оплачен');
       } catch (e) { errToast(e); }
       return;
@@ -1340,7 +1391,7 @@
     const call = t.closest('[data-call]');
     if (call) {
       try {
-        S.callDelivery({ userId: me, key: `call:${me}:${Date.now()}` });
+        await play('callDelivery', { userId: me, key: `call:${me}:${Date.now()}` });
         save(); render(); toast('Донор вызван');
       } catch (e) { errToast(e); }
       return;
@@ -1349,7 +1400,7 @@
     const scrap = t.closest('[data-scrap]');
     if (scrap) {
       try {
-        const r = S.sellScrap({ userId: me, key: `scrap:${me}:${Date.now()}` });
+        const r = await play('sellScrap', { userId: me, key: `scrap:${me}:${Date.now()}` });
         save(); render(); toast(`Сдано ${r.amount} · +${fmt(r.price)} ₽`);
       } catch (e) { errToast(e); }
       return;
@@ -1359,14 +1410,14 @@
     if (share) {
       const s = snap();
       const link = s.invite.link;
-      const text = `Собираю тачку в «Разборке». Заходи по ссылке — новичку 15 000 ₽ и донор: ${link}`;
+      const text = 'Собираю тачку в «Разборке». Заходи в бригаду: после первого собранного проекта получишь 15 000 ₽.';
       try {
         const tg = window.Telegram && window.Telegram.WebApp;
         if (tg && tg.openTelegramLink) {
           tg.openTelegramLink('https://t.me/share/url?url=' + encodeURIComponent(link) +
             '&text=' + encodeURIComponent(text));
         } else if (navigator.clipboard) {
-          navigator.clipboard.writeText(text);
+          await navigator.clipboard.writeText(text + ' ' + link);
           toast('Приглашение скопировано');
         } else {
           toast(link);
@@ -1416,7 +1467,7 @@
     const buy = t.closest('[data-buy]');
     if (buy) {
       try {
-        S.buyPart({ userId: me, listingId: buy.dataset.buy, key: `buy:${me}:${buy.dataset.buy}` });
+        await play('buyPart', { userId: me, listingId: buy.dataset.buy, key: `buy:${me}:${buy.dataset.buy}` });
         save(); render(); toast('Деталь куплена');
       } catch (err) { errToast(err); }
       return;
@@ -1425,7 +1476,7 @@
     const bb = t.closest('[data-buyback]');
     if (bb) {
       try {
-        const r = S.buyback({ userId: me, partId: bb.dataset.buyback, key: `bb:${me}:${bb.dataset.buyback}` });
+        const r = await play('buyback', { userId: me, partId: bb.dataset.buyback, key: `bb:${me}:${bb.dataset.buyback}` });
         save(); render(); toast(`Продано за ${fmt(r.price)} ₽`);
       } catch (err) { errToast(err); }
       return;
@@ -1437,7 +1488,7 @@
       const p = s.parts.find(x => x.id === lp.dataset.listpart);
       if (p) {
         const price = Math.round(p.value * 0.8);
-        S.listPart({ userId: me, partId: p.id, price, key: `lp:${me}:${p.id}` });
+        await play('listPart', { userId: me, partId: p.id, price, key: `lp:${me}:${p.id}` });
         save(); render(); toast(`Выставлено за ${fmt(price)} ₽`);
       }
       return;
@@ -1446,7 +1497,7 @@
     const ord = t.closest('[data-order]');
     if (ord) {
       try {
-        const r = S.completeOrder({ userId: me, orderId: ord.dataset.order, key: `ord:${me}` });
+        const r = await play('completeOrder', { userId: me, orderId: ord.dataset.order, key: `ord:${me}:${ord.dataset.order}` });
         save(); render(); toast(`+${fmt(r.reward)} ₽`);
       } catch (err) { errToast(err); }
       return;
@@ -1458,7 +1509,7 @@
     const acc = t.closest('[data-accept]');
     if (acc) {
       try {
-        S.respondExchange({ userId: me, offerId: acc.dataset.accept, action: 'accept', key: `acc:${acc.dataset.accept}:${me}` });
+        await play('respondExchange', { userId: me, offerId: acc.dataset.accept, action: 'accept', key: `acc:${acc.dataset.accept}:${me}` });
         save(); closeSheet(); render(); toast('Обмен завершён');
       } catch (err) { errToast(err); }
       return;
@@ -1467,14 +1518,11 @@
     const dec = t.closest('[data-decline]');
     if (dec) {
       try {
-        S.respondExchange({ userId: me, offerId: dec.dataset.decline, action: 'decline', key: `dec:${dec.dataset.decline}:${me}` });
+        await play('respondExchange', { userId: me, offerId: dec.dataset.decline, action: 'decline', key: `dec:${dec.dataset.decline}:${me}` });
         save(); closeSheet(); render(); toast('Предложение отклонено');
       } catch (err) { errToast(err); }
       return;
     }
-
-    const as = t.closest('[data-as]');
-    if (as) { me = as.dataset.as; save(); closeSheet(); go(ui.tab); toast('Игрок переключён'); return; }
 
     const closeBtn = t.closest('[data-close]');
     if (closeBtn) { closeSheet(); return; }
@@ -1507,7 +1555,7 @@
       nicknameDialog.close();
       save();
       render();
-      if (!changingNickname && !S.user(me).tutorialDone) showTutorial(0);
+      if (!changingNickname && !prefs().tutorialDone) showTutorial(0);
     } catch (error) {
       $('#nicknameError').textContent = error.message;
     }
@@ -1515,7 +1563,7 @@
   $('#profileBtn').onclick = () => {
     sheet(`<div class="sheet-head"><span class="tier">ПРОФИЛЬ</span>
       <h2>${escapeText(snap().name)}</h2></div>
-      <button id="renameProfile" class="cta ghost" ${S.user(me).nicknameChanges ? 'disabled' : ''}>Сменить ник</button>
+      <button id="renameProfile" class="cta ghost" ${prefs().nicknameChanges ? 'disabled' : ''}>Сменить ник</button>
       <button id="replayTutorial" class="cta">Пройти обучение</button>
       <button class="cta ghost" data-close="1">Закрыть</button>`);
     $('#renameProfile').onclick = () => { closeSheet(); askNickname(true); };
@@ -1599,6 +1647,7 @@
     document.querySelectorAll('[data-ts]').forEach(el => {
       el.textContent = timeLeft(Number(el.dataset.ts));
     });
+    if (remote) return;
     const due = Object.values(S.db.lots).some(l => l.status === 'open' && l.endsAt <= S.now());
     if (due) {
       const closed = S.closeDueLots();
@@ -1614,6 +1663,11 @@
     const boot = $('#boot');
     const bar = $('#bootBar');
     const pct = $('#bootPct');
+    let session;
+    if (initData) {
+      try { session = await requestGame('session'); }
+      catch (error) { toast('Сервер недоступен. Открыта локальная игра, награды бригады отключены'); }
+    }
     document.body.dataset.tab = ui.tab;
     render();
     const first = [...document.querySelectorAll('#view .car-photo[loading="eager"]')];
@@ -1635,10 +1689,19 @@
     ]);
     clearTimeout(timeout);
     boot?.classList.add('hide');
+    if (session?.inviteError) toast(session.inviteError);
     save();
-    if (!S.user(me).nicknameSet) askNickname();
-    else if (!S.user(me).tutorialDone) showTutorial(0);
+    if (!prefs().nicknameSet) askNickname();
+    else if (!prefs().tutorialDone) showTutorial(0);
   }
+
+  setInterval(async () => {
+    if (!remote || pending || document.hidden || $('#sheet').classList.contains('open') ||
+        document.activeElement?.matches('input, select, textarea')) return;
+    pending = true;
+    try { await requestGame('state'); render(); } catch { /* next polling interval retries */ }
+    finally { pending = false; }
+  }, 15000);
 
   startBoot();
 })();

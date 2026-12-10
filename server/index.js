@@ -12,12 +12,23 @@ const { createServer } = require('../server.js');
 const D = require('../data.js');
 
 const ROOT = path.join(__dirname, '..');
-const DB_FILE = path.join(__dirname, 'db.json');
+const DB_FILE = process.env.DB_FILE || path.join(__dirname, 'db.json');
 const PORT = Number(process.env.PORT || 8080);
 const BOT_TOKEN = process.env.BOT_TOKEN || '';
 const DEV = process.env.DEV === '1';
+let botUsername = process.env.BOT_USERNAME || '';
+if (!botUsername && BOT_TOKEN) {
+  fetch('https://api.telegram.org/bot' + BOT_TOKEN + '/getMe', {
+    signal: AbortSignal.timeout(3000),
+  }).then(response => response.json()).then(data => {
+    if (data.ok && /^[A-Za-z0-9_]+$/.test(data.result?.username)) botUsername = data.result.username;
+  }).catch(() => {});
+}
 
-const game = createServer({ now: Date.now() });
+const game = createServer({
+  now: Date.now(), testFixtures: false, deferReferralRewards: true,
+  get botUsername() { return botUsername; },
+});
 if (fs.existsSync(DB_FILE)) {
   try { game.importState(JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))); }
   catch (e) { game.seed(); }
@@ -30,7 +41,11 @@ function scheduleSave() {
   if (saveTimer) return;
   saveTimer = setTimeout(() => {
     saveTimer = null;
-    try { fs.writeFileSync(DB_FILE, JSON.stringify(game.exportState())); }
+    try {
+      const temporary = DB_FILE + '.tmp';
+      fs.writeFileSync(temporary, JSON.stringify(game.exportState()), { mode: 0o600 });
+      fs.renameSync(temporary, DB_FILE);
+    }
     catch (e) { console.error('save failed', e.message); }
   }, 800);
 }
@@ -44,10 +59,10 @@ const MIME = {
 };
 
 function verifyInitData(raw) {
-  if (!raw) return null;
+  if (!raw || !BOT_TOKEN) return null;
   const params = new URLSearchParams(raw);
   const hash = params.get('hash');
-  if (!hash) return null;
+  if (!hash || !/^[a-f0-9]{64}$/i.test(hash)) return null;
   params.delete('hash');
   const data = [...params.entries()]
     .map(([k, v]) => `${k}=${v}`)
@@ -55,16 +70,38 @@ function verifyInitData(raw) {
     .join('\n');
   const secret = crypto.createHmac('sha256', 'WebAppData').update(BOT_TOKEN).digest();
   const check = crypto.createHmac('sha256', secret).update(data).digest('hex');
-  if (check !== hash) return null;
-  const user = JSON.parse(params.get('user') || '{}');
-  return user.id ? 'tg' + user.id : null;
+  if (!crypto.timingSafeEqual(Buffer.from(check, 'hex'), Buffer.from(hash, 'hex'))) return null;
+  const age = Date.now() / 1000 - Number(params.get('auth_date'));
+  if (age < -60 || age > 86400) return null;
+  try {
+    const user = JSON.parse(params.get('user') || '{}');
+    return Number.isSafeInteger(user.id) && user.id > 0
+      ? { id: 'tg' + user.id, start: params.get('start_param') } : null;
+  } catch { return null; }
 }
 
-function userId(req) {
-  if (DEV && req.headers['x-dev-user']) return String(req.headers['x-dev-user']);
+function identity(req) {
+  const devId = req.headers['x-dev-user'];
+  if (DEV && typeof devId === 'string' && /^[a-z0-9_-]{1,48}$/i.test(devId)) return { id: 'test-' + devId };
   const auth = String(req.headers.authorization || '');
   if (auth.startsWith('tma ')) return verifyInitData(auth.slice(4));
   return null;
+}
+const userId = req => identity(req)?.id;
+
+const actions = new Set([
+  'watch', 'claimStarter', 'stripCar', 'installPart', 'listCar', 'placeBid',
+  'inspect', 'payService', 'callDelivery', 'sellScrap', 'buyPart', 'buyback',
+  'listPart', 'completeOrder', 'respondExchange',
+]);
+
+function playerView(id) {
+  return {
+    player: game.snapshot(id),
+    lots: game.lots({ viewerId: id }),
+    parts: game.partListings(),
+    leaders: game.leaderboard().filter(player => player.id.startsWith('tg') || player.id.startsWith('test-')).slice(0, 100),
+  };
 }
 
 function json(res, code, obj) {
@@ -84,10 +121,47 @@ function readBody(req) {
 }
 
 const routes = {
+  'POST /api/game': async (req, res, body) => {
+    const account = identity(req);
+    if (!account) return json(res, 401, { error: 'Открой игру через Telegram' });
+    const { id, start } = account;
+    const { action, value } = body;
+    if (action === 'session') {
+      const newcomer = !game.user(id);
+      game.login(id, 'Игрок');
+      game.refreshDeliveries(id, 3);
+      game.refreshSystemLots(4);
+      const code = start || (DEV ? value : null);
+      let inviteError;
+      if (newcomer && code) {
+        try { game.applyRef({ userId: id, code, key: 'ref:' + id }); }
+        catch (error) { inviteError = error.message; }
+      }
+      scheduleSave();
+      return json(res, 200, { view: playerView(id), inviteError });
+    }
+    if (!game.user(id)) return json(res, 409, { error: 'Начни новую игровую сессию' });
+    if (action === 'state') return json(res, 200, { view: playerView(id) });
+    let result;
+    if (action === 'setNickname') result = game.setNickname(id, value);
+    else if (action === 'finishTutorial') game.finishTutorial(id);
+    else if (action === 'markNotificationsRead') game.markNotificationsRead(id);
+    else if (actions.has(action) && value && typeof value === 'object' &&
+             typeof value.key === 'string' && value.key.length <= 160) {
+      result = game[action]({ ...value, userId: id, key: id + ':' + action + ':' + value.key });
+    } else return json(res, 400, { error: 'Неизвестное действие' });
+    game.refreshDeliveries(id, 3);
+    game.refreshSystemLots(4);
+    scheduleSave();
+    return json(res, 200, { view: playerView(id), result });
+  },
   'POST /api/session': async (req, res, body) => {
     const uid = userId(req);
     if (!uid) return json(res, 401, { error: 'no auth' });
-    return json(res, 200, game.login(uid, body.name || body.firstName));
+    game.login(uid, 'Игрок');
+    game.refreshDeliveries(uid, 3);
+    scheduleSave();
+    return json(res, 200, game.snapshot(uid));
   },
   'GET /api/state': async (req, res) => {
     const uid = userId(req);
@@ -158,10 +232,15 @@ const routes = {
 };
 
 function serveStatic(req, res) {
-  let url = decodeURIComponent(req.url.split('?')[0]);
+  let url;
+  try { url = decodeURIComponent(req.url.split('?')[0]); }
+  catch { res.writeHead(400); return res.end('bad request'); }
   if (url === '/') url = '/index.html';
-  const file = path.join(ROOT, url);
-  if (!file.startsWith(ROOT)) { res.writeHead(403); return res.end('forbidden'); }
+  const publicFile = /^\/(?:index\.html|styles\.css|(?:app|art|cars100|cars400|data|manifest|premium30|server)\.js)$/.test(url);
+  const publicArt = /^\/assets\/(?:[a-z0-9_-]+\/)*[a-z0-9_.-]+\.(?:png|webp|svg|jpg|woff2)$/i.test(url);
+  if (!publicFile && !publicArt) { res.writeHead(404); return res.end('not found'); }
+  const file = path.resolve(ROOT, '.' + url);
+  if (!file.startsWith(ROOT + path.sep)) { res.writeHead(403); return res.end('forbidden'); }
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404); return res.end('not found'); }
     const ext = path.extname(file).toLowerCase();
@@ -182,6 +261,8 @@ const srv = http.createServer(async (req, res) => {
     const handler = routes[key];
     if (!handler) return json(res, 404, { error: 'no route' });
     try {
+      game.advance(Math.max(0, Date.now() - game.now()));
+      if (game.closeDueLots().length) scheduleSave();
       const body = req.method === 'POST' ? await readBody(req) : {};
       return await handler(req, res, body);
     } catch (e) {

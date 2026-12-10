@@ -42,6 +42,7 @@
       partListings: {},
       offers: {},
       orders: {},
+      referrals: {},
       ledger: [],
       notifications: [],
       events: [],
@@ -182,12 +183,15 @@
       db.users = {}; db.cars = {}; db.parts = {}; db.lots = {}; db.partListings = {};
       db.offers = {}; db.orders = {}; db.ledger = []; db.notifications = []; db.events = [];
       db.deliveries = {};
+      db.referrals = {};
       db.editions = {};
       processed.clear(); seq = 1; clock = opts.now || Date.now();
 
       ensureUser('u1', 'Игрок');
-      ensureUser('u2', 'Демо-игрок 2');
-      db.users.u2.isDemo = true;
+      if (opts.testFixtures !== false) {
+        ensureUser('u2', 'Тестовый игрок');
+        db.users.u2.isDemo = true;
+      }
 
       // системные лоты на старте
       [
@@ -223,7 +227,7 @@
                           reward: 18000, title: 'Заказ гаража: подвеска', status: 'open' };
 
       api.refreshDeliveries('u1', 3);
-      api.refreshDeliveries('u2', 3);
+      if (user('u2')) api.refreshDeliveries('u2', 3);
 
       // привоз недели: три лота из ротации
       const rot = computeRotation();
@@ -444,6 +448,7 @@
         if (cv.filled === cv.total && c.status !== 'built') {
           c.status = 'built';
           u.stats.built += 1;
+          qualifyReferral(u);
           notify(userId, 'built', 'Проект завершён', `${cv.model.brand} ${cv.model.name} собрана полностью.`, c.id);
         }
         ledger(userId, 'install', 0, c.id, `Установлено: ${def.name}`);
@@ -521,9 +526,11 @@
         if (l.sellerId !== 'system') {
           const seller = user(l.sellerId);
           if (seller) {
-            seller.balance += l.price;
-            seller.stats.earned += l.price;
-            ledger(seller.id, 'part_sale', l.price, l.id, 'Продажа детали');
+            const bonus = Math.min(cfg().refBonusMax, (seller.friends || []).length * cfg().refBonusPerFriend);
+            const payout = Math.round(l.price * (1 + bonus));
+            seller.balance += payout;
+            seller.stats.earned += payout;
+            ledger(seller.id, 'part_sale', payout, l.id, 'Продажа детали');
           }
         }
         pt.ownerId = userId; pt.status = 'inventory';
@@ -558,14 +565,16 @@
       });
     };
 
-    api.listPart = function (p) {      const { userId, partId, price, key } = p;
+    api.listPart = function (p) {
+      const { userId, partId, price, key } = p;
       return idem(key, () => {
         const u = user(userId);
         const pt = part(partId);
         if (!u || !pt) fail('notfound', 'Деталь не найдена');
         if (pt.ownerId !== userId) fail('owner', 'Деталь не ваша');
         if (pt.status !== 'inventory') fail('busy', 'Деталь занята');
-        const pr = Math.max(1, Math.round(price));
+        const pr = Math.round(Number(price));
+        if (!Number.isSafeInteger(pr) || pr <= 0) fail('price', 'Некорректная цена');
         const l = { id: uid('pl'), partId, sellerId: userId, price: pr, status: 'open', createdAt: now() };
         db.partListings[l.id] = l;
         pt.status = 'listed'; pt.listedPrice = pr; pt.lock = l.id;
@@ -779,7 +788,10 @@
         .map(f => ({ id: f.id, name: f.name, since: f.joinedAt }));
       return {
         code: u.refCode,
-        link: `https://t.me/razborka_bot?start=${u.refCode}`,
+        link: `https://t.me/${opts.botUsername || 'razborka_bot'}?startapp=${u.refCode}`,
+        botLink: `https://t.me/${opts.botUsername || 'razborka_bot'}?start=${u.refCode}`,
+        pending: Object.values(db.referrals).filter(r => r.inviterId === userId && r.qualifiedAt == null)
+          .map(r => ({ id: r.inviteeId, name: user(r.inviteeId)?.name || 'Игрок' })),
         count: friends.length,
         bonus: Math.min(REF.bonusMax, friends.length * REF.bonusPerFriend),
         friends,
@@ -795,11 +807,24 @@
         if (!u) fail('user', 'Нет игрока');
         if (u.referredBy) fail('once', 'Приглашение уже применено');
         const inviter = findUserByRef(code);
-        if (!inviter) fail('code', 'Код не найден');
+        if (!inviter || (opts.testFixtures === false && inviter.isDemo)) fail('code', 'Код не найден');
         if (inviter.id === userId) fail('self', 'Свой код использовать нельзя');
 
         u.referredBy = inviter.id;
         u.joinedAt = now();
+        db.referrals[userId] = { inviterId: inviter.id, inviteeId: userId, joinedAt: now(), qualifiedAt: null };
+        if (opts.deferReferralRewards) return { ok: true, pending: true };
+        return qualifyReferral(u);
+      });
+    };
+
+    function qualifyReferral(u) {
+        const record = db.referrals[u.id];
+        if (!record || record.qualifiedAt != null) return null;
+        const inviter = user(record.inviterId);
+        if (!inviter) return null;
+        const userId = u.id;
+        record.qualifiedAt = now();
         u.balance += REF.welcome;
         ledger(userId, 'ref_welcome', REF.welcome, inviter.id, 'Бонус за приглашение');
 
@@ -834,9 +859,8 @@
           notify(inviter.id, 'friend', 'Звание: БРИГАДИР', '10 человек в бригаде.', null);
         }
 
-        return { ok: true, inviter: inviter.name, welcome: REF.welcome, bonus: count * REF.bonusPerFriend };
-      });
-    };
+        return { ok: true, inviter: inviter.name, welcome: REF.welcome, bonus: Math.min(REF.bonusMax, count * REF.bonusPerFriend) };
+    }
 
     /* демо: имитация друга по вашей ссылке */
     api.devInvite = function (p) {
@@ -1057,7 +1081,8 @@
       const listings = Object.values(db.partListings).filter(l => l.sellerId === userId);
 
       return {
-        userId, name: u.name,
+        userId, name: u.name, nicknameSet: !!u.nicknameSet,
+        nicknameChanges: u.nicknameChanges || 0, tutorialDone: !!u.tutorialDone,
         balance: u.balance, reserved: u.reserved, available: available(u),
         scrap: u.scrap || 0,
         title: u.title || null,
@@ -1270,6 +1295,7 @@
       if (!Array.isArray(db.ledger)) db.ledger = [];
       if (!Array.isArray(db.notifications)) db.notifications = [];
       if (!db.editions) db.editions = {};
+      if (!db.referrals) db.referrals = {};
       if (!db.users || typeof db.users !== 'object') db.users = {};
       Object.values(db.users).forEach(u => {
         if (u.scrap == null) u.scrap = 0;

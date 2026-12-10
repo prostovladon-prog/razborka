@@ -797,6 +797,7 @@ body[data-tab="top"]     .phone::before { background-image: url("assets/bg/bg-to
   font: inherit;
 }
 .garage-dialog [role="alert"] { color: var(--acc2); }
+.garage-dialog button[hidden] { display: none; }
 .tutorial { position: fixed; inset: 0; z-index: 50; pointer-events: none; }
 .tutorial-spot {
   position: absolute;
