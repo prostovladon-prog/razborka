@@ -155,71 +155,25 @@
            `<img src="${src}" alt="" loading="lazy" onerror="this.remove()"></span>`;
   }
 
-  function carSVG(m) {
-    const g = m.geo, W = 400, H = 190;
-    const L = 150 + 200 * g.len;
-    const x0 = (W - L) / 2;
-    const ground = 164, wr = 19, wheelCy = ground - wr;
-    const bodyTop = wheelCy - 40, roofH = 50 * g.roof;
-    const rs = x0 + L * g.roofPos, re = rs + L * g.roofLen;
-    const w1 = x0 + L * 0.2, w2 = x0 + L * 0.8;
-    const stroke = m.tier === 'dream' ? '#ff6b3d' : m.tier === 'mid' ? '#8fb8ff' : '#f2c14e';
-    const body =
-      `M${x0},${wheelCy + 4} L${x0},${bodyTop + 12} ` +
-      `Q${x0},${bodyTop} ${x0 + 16},${bodyTop} L${rs},${bodyTop} ` +
-      `L${rs + 14},${bodyTop - roofH} L${re - 10},${bodyTop - roofH} ` +
-      `L${re},${bodyTop} L${x0 + L - 16},${bodyTop} ` +
-      `Q${x0 + L},${bodyTop} ${x0 + L},${bodyTop + 12} L${x0 + L},${wheelCy + 4} Z`;
-    return `<svg class="bp" viewBox="0 0 ${W} ${H}" aria-hidden="true">
-      <ellipse cx="${W / 2}" cy="${ground + 3}" rx="${L * 0.45}" ry="7" fill="rgba(0,0,0,.6)"/>
-      <path d="${body}" fill="${stroke}14" stroke="${stroke}" stroke-width="2.5" stroke-linejoin="round"/>
-      <circle cx="${w1}" cy="${wheelCy}" r="${wr}" fill="#0b0c0e" stroke="${stroke}" stroke-width="2.5"/>
-      <circle cx="${w2}" cy="${wheelCy}" r="${wr}" fill="#0b0c0e" stroke="${stroke}" stroke-width="2.5"/>
-      <circle cx="${w1}" cy="${wheelCy}" r="${wr * 0.4}" fill="none" stroke="${stroke}" stroke-width="2.2" opacity=".65"/>
-      <circle cx="${w2}" cy="${wheelCy}" r="${wr * 0.4}" fill="none" stroke="${stroke}" stroke-width="2.2" opacity=".65"/>
-    </svg>`;
-  }
-
   const illustrated = new Set(window.RAZBORKA_ART?.ids || []);
   const thumbUrl = id => `assets/cars/thumbs/${id}.webp`;
 
   function carArt(modelId, cls = '', eager = false) {
-    const m = D.modelById(modelId);
-    if (!m) return '';
-    const full = `assets/cars/${m.id}.png`;
-    const big = cls.includes('big') || cls.includes('hero');
-    if (!illustrated.has(m.id)) return `<div class="car-art ${cls}">${carSVG(m)}</div>`;
-    const src = big ? full : thumbUrl(m.id);
+    const model = D.modelById(modelId);
+    if (!model || !illustrated.has(model.id)) return '';
+    const detail = cls === 'big' || cls === 'hero';
     return `<div class="car-art ${cls}">
-      <span class="car-skeleton" aria-hidden="true"></span>
-      <template>${carSVG(m)}</template>
-      <img class="car-photo" src="${src}" alt="" decoding="async" data-full="${full}"
-           ${big || eager ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"'}>
+      <img class="car-photo" src="${thumbUrl(model.id)}" alt="" decoding="async"
+           data-full="assets/cars/${model.id}.png"
+           ${eager || detail ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"'}>
     </div>`;
   }
 
-  function imageFailed(img) {
-    if (img.getAttribute('src') !== img.dataset.full) {
-      img.src = img.dataset.full;
-      return;
-    }
-    const frame = img.parentElement;
-    frame.replaceChildren(frame.querySelector('template').content.cloneNode(true));
-  }
-
-  document.addEventListener('error', e => {
-    if (e.target.matches?.('.car-photo')) imageFailed(e.target);
-  }, true);
-
-  document.addEventListener('load', async e => {
-    const img = e.target;
-    if (!img.matches?.('.car-photo')) return;
-    try {
-      await img.decode();
-      img.parentElement?.classList.add('decoded');
-    } catch {
-      if (img.isConnected) imageFailed(img);
-    }
+  document.addEventListener('error', event => {
+    const image = event.target;
+    if (!image.matches?.('.car-photo')) return;
+    if (image.getAttribute('src') === image.dataset.full) image.remove();
+    else image.src = image.dataset.full;
   }, true);
 
   const dots = (n) => '●'.repeat(n) + '<i>○</i>'.repeat(5 - n);
@@ -1671,7 +1625,7 @@
     document.body.dataset.tab = ui.tab;
     render();
     const first = [...document.querySelectorAll('#view .car-photo[loading="eager"]')];
-    const catalog = D.MODELS.slice(0, 24).filter(m => illustrated.has(m.id)).map(m => {
+    const catalog = D.MODELS.slice(0, 6).filter(m => illustrated.has(m.id)).map(m => {
       const img = new Image();
       img.src = thumbUrl(m.id);
       return img;
