@@ -1,0 +1,1580 @@
+/* РАЗБОРКА — интерфейс поверх игрового сервера */
+(function () {
+  'use strict';
+
+  const D = window.RazborkaData;
+  const S = window.RazborkaServer.createServer();
+  const $ = (s, r = document) => r.querySelector(s);
+  const fmt = (n) => new Intl.NumberFormat('ru-RU').format(Math.round(n || 0));
+
+  const SAVE = 'razborka_v3';
+  let me = 'u1';
+
+  const ui = {
+    tab: 'delivery',
+    filter: 'all',
+    q: '',
+    limit: 24,
+    hotOnly: false,
+    era: 'all',
+    body: 'all',
+    market: 'all',
+    priceMax: 0,
+    onlyAvailable: false,
+    marketTab: 'lots',
+    lotFilter: { model: null, max: null, cond: null },
+    partSlot: null,
+    activeCar: null,
+  };
+
+  /* ── загрузка ─────────────────────────────────────── */
+  (function boot() {
+    try {
+      const raw = localStorage.getItem(SAVE);
+      if (raw) {
+        const st = JSON.parse(raw);
+        if (st.db) S.importState(st);
+        if (st.me && S.user(st.me)) me = st.me;
+      }
+    } catch (e) { /* ignore */ }
+    if (!S.user(me)) S.seed();
+  })();
+
+  const save = () => {
+    try { localStorage.setItem(SAVE, JSON.stringify(Object.assign({ me }, S.exportState()))); }
+    catch (e) { /* ignore */ }
+  };
+
+  const snap = () => S.snapshot(me);
+
+  /* ── утилиты ──────────────────────────────────────── */
+  function timeLeft(ts) {
+    const ms = ts - S.now();
+    if (ms <= 0) return 'завершены';
+    const s = Math.floor(ms / 1000);
+    const m = Math.floor(s / 60);
+    const h = Math.floor(m / 60);
+    if (h > 0) return `${h} ч ${m % 60} мин`;
+    if (m > 0) return `${m} мин ${s % 60} с`;
+    return `${s} с`;
+  }
+
+  const TIER = {
+    start: { label: 'СТАРТ' },
+    mid: { label: 'СРЕДНЯЯ' },
+    dream: { label: 'МЕЧТА' },
+    premium: { label: 'ПРЕМИУМ' },
+  };
+
+  const SLOT_ID = D.SLOT_KEYS;
+
+  function partIcon(slotKey) {
+    const src = window.RAZBORKA ? RAZBORKA.part(slotKey) : '';
+    return `<span class="part"><b>${(D.SLOT_INFO[slotKey] || {}).name ? D.SLOT_INFO[slotKey].name[0] : '•'}</b>` +
+           `<img src="${src}" alt="" loading="lazy" onerror="this.remove()"></span>`;
+  }
+
+  function carSVG(m) {
+    const g = m.geo, W = 400, H = 190;
+    const L = 150 + 200 * g.len;
+    const x0 = (W - L) / 2;
+    const ground = 164, wr = 19, wheelCy = ground - wr;
+    const bodyTop = wheelCy - 40, roofH = 50 * g.roof;
+    const rs = x0 + L * g.roofPos, re = rs + L * g.roofLen;
+    const w1 = x0 + L * 0.2, w2 = x0 + L * 0.8;
+    const stroke = m.tier === 'dream' ? '#ff6b3d' : m.tier === 'mid' ? '#8fb8ff' : '#f2c14e';
+    const body =
+      `M${x0},${wheelCy + 4} L${x0},${bodyTop + 12} ` +
+      `Q${x0},${bodyTop} ${x0 + 16},${bodyTop} L${rs},${bodyTop} ` +
+      `L${rs + 14},${bodyTop - roofH} L${re - 10},${bodyTop - roofH} ` +
+      `L${re},${bodyTop} L${x0 + L - 16},${bodyTop} ` +
+      `Q${x0 + L},${bodyTop} ${x0 + L},${bodyTop + 12} L${x0 + L},${wheelCy + 4} Z`;
+    return `<svg class="bp" viewBox="0 0 ${W} ${H}" aria-hidden="true">
+      <ellipse cx="${W / 2}" cy="${ground + 3}" rx="${L * 0.45}" ry="7" fill="rgba(0,0,0,.6)"/>
+      <path d="${body}" fill="${stroke}14" stroke="${stroke}" stroke-width="2.5" stroke-linejoin="round"/>
+      <circle cx="${w1}" cy="${wheelCy}" r="${wr}" fill="#0b0c0e" stroke="${stroke}" stroke-width="2.5"/>
+      <circle cx="${w2}" cy="${wheelCy}" r="${wr}" fill="#0b0c0e" stroke="${stroke}" stroke-width="2.5"/>
+      <circle cx="${w1}" cy="${wheelCy}" r="${wr * 0.4}" fill="none" stroke="${stroke}" stroke-width="2.2" opacity=".65"/>
+      <circle cx="${w2}" cy="${wheelCy}" r="${wr * 0.4}" fill="none" stroke="${stroke}" stroke-width="2.2" opacity=".65"/>
+    </svg>`;
+  }
+
+  function carArt(modelId, cls = '') {
+    const m = D.modelById(modelId);
+    if (!m) return '';
+    const src = window.RAZBORKA ? RAZBORKA.car(m.id) : '';
+    return `<div class="car-art ${cls}">
+      ${carSVG(m)}
+      <img class="car-photo" src="${src}" alt="" loading="lazy"
+           onload="var b=this.parentNode.querySelector('.bp'); if(b) b.style.display='none';"
+           onerror="this.remove()">
+    </div>`;
+  }
+
+  const dots = (n) => '●'.repeat(n) + '<i>○</i>'.repeat(5 - n);
+
+  /* ── шит и тост ───────────────────────────────────── */
+  function sheet(html) {
+    $('#sheetBody').innerHTML = html;
+    $('#sheet').classList.add('open');
+    $('#sheet').setAttribute('aria-hidden', 'false');
+  }
+  function closeSheet() {
+    if (typeof stopStripAnim === 'function') stopStripAnim();
+    $('#sheet').classList.remove('open');
+    $('#sheet').setAttribute('aria-hidden', 'true');
+  }
+
+  let toastTimer;
+  function toast(msg) {
+    let el = $('#toast');
+    if (!el) { el = document.createElement('div'); el.id = 'toast'; document.body.appendChild(el); }
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+  }
+
+  function errToast(e) {
+    toast(e && e.message ? e.message : 'Что-то пошло не так');
+  }
+
+  /* ── шапка ────────────────────────────────────────── */
+  function refreshHeader() {
+    const s = snap();
+    $('#money').textContent = fmt(s.balance);
+    const n = s.notifications.filter(x => !x.read).length;
+    const b = $('#bellCount');
+    b.hidden = n === 0;
+    b.textContent = n > 9 ? '9+' : String(n);
+    $('#money').title = s.reserved ? `Зарезервировано: ${fmt(s.reserved)} ₽` : '';
+    const df = $('#demoFab');
+    if (df) df.textContent = `ДЕМО-ПАНЕЛЬ · ${me === 'u1' ? 'Игрок 1' : 'Демо-игрок 2'}`;
+  }
+
+  /* ── роутинг ──────────────────────────────────────── */
+  function go(tab) {
+    ui.tab = tab;
+    document.body.dataset.tab = tab;
+    document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tab));
+    render();
+    window.scrollTo(0, 0);
+  }
+
+  function render() {
+    refreshHeader();
+    if (ui.tab === 'delivery') renderDelivery();
+    else if (ui.tab === 'catalog') renderCatalog();
+    else if (ui.tab === 'project') renderProject();
+    else if (ui.tab === 'garage') renderGarage();
+    else if (ui.tab === 'market') renderMarket();
+    else if (ui.tab === 'top') renderTop();
+  }
+
+  /* ── каталог ──────────────────────────────────────── */
+  function renderCatalog() {
+    const s = snap();
+    const owned = new Set(s.cars.map(c => c.modelId));
+    const available = new Set(S.lots({}).map(l => l.model.id));
+    s.cars.forEach(c => available.add(c.modelId));
+
+    const q = (ui.q || '').trim().toLowerCase();
+    const eraOk = (m) => {
+      const y = (m.years && m.years[0]) || m.year;
+      if (ui.era === 'all') return true;
+      if (ui.era === 'pre') return y < 1980;
+      if (ui.era === '80') return y >= 1980 && y < 1990;
+      if (ui.era === '90') return y >= 1990 && y < 2000;
+      if (ui.era === '00') return y >= 2000 && y < 2010;
+      if (ui.era === 'modern') return y >= 2010;
+      return true;
+    };
+
+    const hot = new Set((s.rotation && s.rotation.hot) || []);
+
+    const filtered = D.MODELS.filter(m =>
+      (ui.filter === 'all' || m.tier === ui.filter) &&
+      (!q || (m.brand + ' ' + m.name + ' ' + (m.generation || '')).toLowerCase().includes(q)) &&
+      eraOk(m) &&
+      (ui.body === 'all' || m.body === ui.body) &&
+      (ui.market === 'all' || (m.markets || []).includes(ui.market) || (m.markets || []).includes('global')) &&
+      (!ui.priceMax || m.value <= ui.priceMax) &&
+      (!ui.onlyAvailable || available.has(m.id)) &&
+      (!ui.hotOnly || hot.has(m.id)));
+
+    const list = filtered.slice(0, ui.limit);
+
+    $('#view').innerHTML = `
+      <section class="catalog">
+        <button class="mini back" data-goto="delivery">‹ Привоз</button>
+        <h1>Выбери, что собираешь</h1>
+        <p class="sub">Модель — твоя цель. Дальше следи за лотами и собирай детали.</p>
+
+        <input class="search" id="search" type="search" placeholder="Марка, модель, код кузова или год" value="${ui.q}">
+
+        <div class="filters">
+          ${chip('all', 'Все')}
+          ${chip('start', 'На старт')}
+          ${chip('mid', 'Средние')}
+          ${chip('dream', 'Мечта')}
+          ${chip('premium', 'Премиум')}
+          <button class="chip ${ui.hotOnly ? 'on' : ''}" data-hot="1">Привоз недели</button>
+        </div>
+
+        <div class="filter-row">
+          <select class="select" id="fEra">
+            <option value="all">Любая эпоха</option>
+            <option value="pre" ${ui.era === 'pre' ? 'selected' : ''}>до 1980</option>
+            <option value="80" ${ui.era === '80' ? 'selected' : ''}>1980-е</option>
+            <option value="90" ${ui.era === '90' ? 'selected' : ''}>1990-е</option>
+            <option value="00" ${ui.era === '00' ? 'selected' : ''}>2000-е</option>
+            <option value="modern" ${ui.era === 'modern' ? 'selected' : ''}>2010+</option>
+          </select>
+          <select class="select" id="fBody">
+            <option value="all">Любой кузов</option>
+            <option value="sedan" ${ui.body === 'sedan' ? 'selected' : ''}>Седан</option>
+            <option value="coupe" ${ui.body === 'coupe' ? 'selected' : ''}>Купе</option>
+            <option value="hatch" ${ui.body === 'hatch' ? 'selected' : ''}>Хэтчбек</option>
+            <option value="suv" ${ui.body === 'suv' ? 'selected' : ''}>SUV</option>
+            <option value="wagon" ${ui.body === 'wagon' ? 'selected' : ''}>Универсал</option>
+            <option value="hyper" ${ui.body === 'hyper' ? 'selected' : ''}>Гиперкар</option>
+          </select>
+          <select class="select" id="fMarket">
+            <option value="all">Любой рынок</option>
+            <option value="ru" ${ui.market === 'ru' ? 'selected' : ''}>РФ</option>
+            <option value="eu" ${ui.market === 'eu' ? 'selected' : ''}>Европа</option>
+            <option value="us" ${ui.market === 'us' ? 'selected' : ''}>США</option>
+            <option value="jp" ${ui.market === 'jp' ? 'selected' : ''}>Япония</option>
+          </select>
+          <select class="select" id="fPrice">
+            <option value="0">Любая цена</option>
+            <option value="300000" ${ui.priceMax === 300000 ? 'selected' : ''}>до 300 тыс.</option>
+            <option value="1500000" ${ui.priceMax === 1500000 ? 'selected' : ''}>до 1.5 млн</option>
+            <option value="10000000" ${ui.priceMax === 10000000 ? 'selected' : ''}>до 10 млн</option>
+          </select>
+        </div>
+
+        <label class="toggle">
+          <input type="checkbox" id="fAvail" ${ui.onlyAvailable ? 'checked' : ''}>
+          <span>Только доступные сейчас</span>
+        </label>
+
+        <p class="hint left">Найдено ${filtered.length} из ${D.MODELS.length}</p>
+
+        <div class="grid">
+          ${list.map(m => card(m, owned.has(m.id), available.has(m.id), hot.has(m.id))).join('')}
+        </div>
+
+        ${filtered.length > list.length ? `<button class="cta ghost" data-more="1">
+          Показать ещё ${Math.min(24, filtered.length - list.length)}
+        </button>` : `<p class="hint">Лотов на рынке: ${S.lots({}).length} · ставки в игровой валюте</p>`}
+      </section>`;
+  }
+
+  const chip = (id, label) =>
+    `<button class="chip ${ui.filter === id ? 'on' : ''}" data-filter="${id}">${label}</button>`;
+
+  function card(m, isOwned, isAvailable, isHot) {
+    return `<button class="car-card tier-${m.tier}" data-model="${m.id}">
+      ${isHot ? '<span class="card-hot">НЕДЕЛЯ</span>' : ''}
+      ${isAvailable ? '' : '<span class="card-flag">ЖДЁМ ЛОТ</span>'}
+      ${carArt(m.id)}
+      <div class="car-info">
+        <span class="tier">${TIER[m.tier].label}${isOwned ? ' · В ГАРАЖЕ' : ''}</span>
+        <div class="car-name">${m.brand} ${m.name}</div>
+        <div class="car-meta">${m.slots.length} деталей · ${(m.years || [m.year])[0]}${(m.years && m.years[1] !== m.years[0]) ? '–' + m.years[1] : ''}</div>
+        <div class="diff">${dots(m.diff)}</div>
+      </div>
+    </button>`;
+  }
+
+  function openModel(id) {
+    const m = D.modelById(id);
+    const s = snap();
+    const mine = s.cars.find(c => c.modelId === id);
+    const lots = S.lots({ modelId: id });
+    const watching = s.watch.includes(id);
+    const years = m.years || [m.year, m.year];
+
+    sheet(`
+      ${carArt(id, 'big')}
+      <div class="sheet-head">
+        <span class="tier">${TIER[m.tier].label}</span>
+        <h2>${m.brand} ${m.name}</h2>
+        <p class="year">${m.generation !== 'base' ? `Поколение ${m.generation} · ` : ''}${years[0]}–${years[1]} · ${D.PLATFORM_NAME[m.platform] || m.platform}</p>
+      </div>
+
+      <div class="specs">
+        <div><b>${m.power}</b><span>л.с.</span></div>
+        <div><b>${m.accel}</b><span>0–100</span></div>
+        <div><b>${fmt(m.value)} ₽</b><span>оценка</span></div>
+      </div>
+
+      <div class="passport">
+        <span class="pill">${bodyName(m.body)}</span>
+        <span class="pill">${(m.markets || ['global']).map(mk => marketName(mk)).join(' · ')}</span>
+        ${m.limited ? `<span class="pill">серия ${m.limited}</span>` : ''}
+        ${m.originalOnly ? `<span class="pill">только оригинал</span>` : ''}
+      </div>
+
+      ${!lots.length && !mine ? `<p class="fine left">Лоты этой модели пока не выпускаются — запись есть, продаж нет.</p>` : ''}
+
+      <div class="slots-preview">${m.slots.map(x => `<span class="pill">${x}</span>`).join('')}</div>
+
+      <div class="row2" style="margin-top:14px">
+        <button class="cta" data-lots="${m.id}">Лоты · ${lots.length}</button>
+        <button class="cta ghost" data-watch="${m.id}"><img class="ic-inline" src="assets/ui/icon-watchlist.png" alt="" onerror="this.remove()">${watching ? 'В желаемом' : 'В желаемое'}</button>
+      </div>
+
+      ${mine ? `<button class="cta ghost" data-open-car="${mine.id}">Открыть мой экземпляр</button>` : ''}
+      ${!s.starterTaken && m.value <= 500000 ? `<button class="cta" data-starter="${m.id}">Взять стартовый заказ</button>` : ''}
+    `);
+  }
+
+  const bodyName = (b) => ({
+    sedan: 'Седан', coupe: 'Купе', hatch: 'Хэтчбек', wagon: 'Универсал',
+    suv: 'SUV', pickup: 'Пикап', van: 'Фургон', roadster: 'Родстер',
+    hyper: 'Гиперкар', other: 'Другое',
+  }[b] || 'Другое');
+
+  const marketName = (mk) => ({
+    global: 'Все рынки', eu: 'Европа', us: 'США', jp: 'Япония', ru: 'РФ', cn: 'Китай', kr: 'Корея',
+  }[mk] || mk);
+
+  function starterSheet(modelId) {
+    const m = D.modelById(modelId);
+    let slot = null;
+    const draw = () => {
+      $('#sheetBody').innerHTML = `
+        <div class="sheet-head">
+          <span class="tier">СТАРТОВЫЙ ЗАКАЗ</span>
+          <h2>${m.brand} ${m.name}</h2>
+          <p class="year">Дед отдаёт машину. Одну деталь ставим сразу — выбери слот.</p>
+        </div>
+        <div class="kit">
+          ${D.requiredSlots(m).map(s => `
+            <button class="kit-slot ${slot === s.key ? 'on' : ''}" data-slotpick="${s.key}">
+              <span class="kit-ic">${partIcon(s.key)}</span>${s.name}
+            </button>`).join('')}
+        </div>
+        <button class="cta" data-claim="${modelId}" ${slot ? '' : 'disabled'}>
+          ${slot ? 'Забрать машину' : 'Выбери слот'}
+        </button>
+        <p class="fine">Стартовый заказ даётся один раз. Дальше — рынок и торги.</p>`;
+    };
+    sheet('');
+    draw();
+
+    $('#sheetBody').onclick = (e) => {
+      const p = e.target.closest('[data-slotpick]');
+      if (p) { slot = p.dataset.slotpick; draw(); return; }
+      const c = e.target.closest('[data-claim]');
+      if (c && slot) {
+        try {
+          const res = S.claimStarter({ userId: me, modelId, slotKey: slot, key: `st:${me}:${modelId}` });
+          save(); closeSheet();
+          ui.activeCar = res.car.id;
+          go('project');
+          toast('Стартовый заказ получен');
+        } catch (err) { errToast(err); }
+      }
+    };
+  }
+
+  /* ── привоз ───────────────────────────────────────── */
+  function renderDelivery() {
+    S.refreshDeliveries(me, 3);
+    const s = snap();
+    const dream = s.watch[0] ? D.modelById(s.watch[0]) : null;
+
+    $('#view').innerHTML = `
+      <section class="delivery">
+        <h1 class="page">Привоз</h1>
+        <p class="sub">Битки на разбор. Выкупай, бей по слотам, забирай детали.</p>
+
+        <div class="delivery-top">
+          <button class="dream-chip" data-goto="catalog">
+            ${dream ? `Мечта: ${dream.brand} ${dream.name}` : 'Выбрать мечту'} ›
+          </button>
+          <button class="scrap-chip" data-scrap="1">Лом ${s.scrap} ›</button>
+        </div>
+
+        <div class="delivery-list">
+          ${s.deliveries.length ? s.deliveries.map(deliveryCard).join('') : `
+            <div class="empty-media">
+              <img src="assets/ui/empty-delivery.png" alt="" onerror="this.remove()">
+              <b>Привоз пуст</b>
+              <p>Вызови донора — и разбирай, пока есть деньги.</p>
+            </div>`}
+        </div>
+
+        <button class="cta ghost" data-call="1">Вызвать донора · 5 000 ₽</button>
+      </section>`;
+  }
+
+  const DL_STATE = { good: 'целое', worn: 'уставшее', broken: 'битое' };
+
+  function deliveryCard(d) {
+    return `<article class="delivery-card">
+      ${carArt(d.model.id, 'dl-art')}
+      <div class="dc-body">
+        <div class="lot-top">
+          <span class="badge sys">РАЗБОРКА</span>
+          <span class="lot-time">состояние ${d.condition}%</span>
+        </div>
+        <div class="lot-name">${d.model.brand} ${d.model.name}</div>
+        <div class="slot-states">
+          ${d.slots.map(x => `<span class="st st-${x.state}" title="${x.partName || 'неизвестно'}">${x.state === 'unknown' ? '?' : x.name}</span>`).join('')}
+        </div>
+        ${d.inspected ? '' : `<button class="mini inspect" data-inspect="${d.id}">Осмотр · ${fmt(d.inspectCost)} ₽</button>`}
+        <div class="dc-foot">
+          <div class="lot-price"><b>${fmt(d.price)} ₽</b><span>выкуп и разбор</span></div>
+          <button class="mini gold" data-strip="${d.id}" ${d.canAfford ? '' : 'disabled'}>
+            ${d.canAfford ? 'Разобрать' : 'нет денег'}
+          </button>
+        </div>
+      </div>
+    </article>`;
+  }
+
+  let stripRaf = null;
+  function stopStripAnim() {
+    if (stripRaf) { cancelAnimationFrame(stripRaf); stripRaf = null; }
+  }
+
+  function startStrip(id) {
+    const d = S.deliveries(me).find(x => x.id === id);
+    if (!d) { toast('Биток уже разобран'); return; }
+
+    const total = d.slots.length;
+    const need = Math.ceil(total * 0.6);
+    let hits = 0, round = 0, pos = 10, dir = 1, zone = 40, zoneW = 30;
+
+    const draw = () => {
+      $('#sheetBody').innerHTML = `
+        <div class="strip-head">
+          <span class="tier">РАЗБОР · ${d.model.brand} ${d.model.name}</span>
+          <h2>Удар ${round + 1} из ${total}</h2>
+          <p class="year">Попаданий: ${hits} · нужно ${need} · выкуп ${fmt(d.price)} ₽</p>
+        </div>
+        <div class="strip-track">
+          <div class="strip-zone" style="left:${zone}%;width:${zoneW}%"></div>
+          <div class="strip-cursor" id="stripCursor" style="left:${pos}%"></div>
+        </div>
+        <button class="cta" id="strikeBtn">Бить</button>
+        <p class="fine">Останови маркер в золотой зоне — детали выйдут идеальными.</p>
+      `;
+      $('#strikeBtn').onclick = strike;
+      animate();
+    };
+
+    const animate = () => {
+      stopStripAnim();
+      let last = performance.now();
+      const loop = (t) => {
+        const dt = Math.min(48, t - last); last = t;
+        pos += dir * dt * 0.07;
+        if (pos >= 100) { pos = 100; dir = -1; }
+        if (pos <= 0) { pos = 0; dir = 1; }
+        const c = $('#stripCursor');
+        if (c) c.style.left = pos + '%';
+        stripRaf = requestAnimationFrame(loop);
+      };
+      stripRaf = requestAnimationFrame(loop);
+    };
+
+    const strike = () => {
+      const hit = pos >= zone && pos <= zone + zoneW;
+      if (hit) hits++;
+      round++;
+      stopStripAnim();
+      const tr = $('.strip-track');
+      if (tr) tr.classList.add(hit ? 'hit' : 'miss');
+
+      if (round >= total) {
+        setTimeout(() => finish(hits), 240);
+      } else {
+        setTimeout(() => {
+          zone = 6 + Math.random() * 56;
+          zoneW = 26 + Math.random() * 10;
+          draw();
+        }, 240);
+      }
+    };
+
+    const finish = (h) => {
+      stopStripAnim();
+      try {
+        const res = S.stripCar({ userId: me, deliveryId: id, hits: h, key: `strip:${me}:${id}` });
+        save();
+        stripResult(d, res, total);
+      } catch (e) {
+        closeSheet(); errToast(e); render();
+      }
+    };
+
+    sheet('');
+    draw();
+  }
+
+  function stripResult(d, res, total) {
+    sheet(`
+      <div class="strip-head">
+        <span class="tier">РАЗБОР ГОТОВ</span>
+        <h2>${d.model.brand} ${d.model.name}</h2>
+        <p class="year">Попаданий ${res.hits} из ${total} · лом ${res.scrap} · заплачено ${fmt(res.paid)} ₽</p>
+      </div>
+
+      ${res.parts.length ? `<div class="inv-list">
+        ${res.parts.map(p => `<div class="inv-row">
+          <span class="slot-ic">${partIcon(p.slot)}</span>
+          <div class="slot-txt"><b>${p.name}</b>
+          <small>${p.slotName} · ${p.quality === 2 ? 'идеал' : 'рабочая'} · ${fmt(p.value)} ₽</small></div>
+        </div>`).join('')}
+      </div>` : '<p class="muted">Живых деталей не осталось — только лом.</p>'}
+
+      ${res.scrap ? `<p class="fine">Лом: +${res.scrap}. Сдать можно в гараже.</p>` : ''}
+
+      <button class="cta" data-act-go="project">В проект</button>
+      <button class="cta ghost" data-act-go="garage">В гараж</button>
+    `);
+  }
+
+  /* ── проект ───────────────────────────────────────── */
+  function renderProject() {
+    const s = snap();
+    const cars = s.cars.filter(c => c.status === 'garage' || c.status === 'built');
+    if (!cars.length) {
+      $('#view').innerHTML = `
+        <section class="empty">
+          <h2>Проекта пока нет</h2>
+          <p>Возьми стартовый заказ или выиграй лот — и в гараже появится первый экземпляр.</p>
+          <button class="cta" data-goto="catalog">Выбрать мечту</button>
+        </section>`;
+      return;
+    }
+
+    if (!ui.activeCar || !cars.some(c => c.id === ui.activeCar)) ui.activeCar = cars[0].id;
+    const car = cars.find(c => c.id === ui.activeCar);
+    const model = D.modelById(car.modelId);
+    const fitsInv = s.parts.filter(p => p.status === 'inventory' && D.fits(D.partById(p.defId), model));
+    const freeSlots = car.slots.filter(x => !x.partId);
+
+    $('#view').innerHTML = `
+      <section class="project tier-${model.tier}">
+        ${cars.length > 1 ? `<div class="filters car-picker">
+          ${cars.map(c => `<button class="chip ${c.id === car.id ? 'on' : ''}" data-car="${c.id}">
+            ${D.modelById(c.modelId).name}</button>`).join('')}
+        </div>` : ''}
+
+        ${carArt(car.modelId, 'hero')}
+        <div class="p-head">
+          <span class="tier">${TIER[model.tier].label}</span>
+          <h2>${model.brand} ${model.name}</h2>
+          <p class="year">${model.year} · собрано ${car.filled} из ${car.total} · состояние ${car.condition}%</p>
+        </div>
+
+        <div class="bar"><i style="width:${car.progress}%"></i></div>
+        <div class="bar-label"><span>${car.progress}% сборки</span><span>${car.status === 'built' ? 'проект завершён' : `осталось ${car.total - car.filled}`}</span></div>
+
+        ${car.serviceDue ? `<div class="result warn">
+          Сервис просрочен · ${fmt(car.serviceCost)} ₽
+          <button class="mini gold" data-service="${car.id}">Оплатить</button>
+        </div>` : ''}
+
+        <div class="slot-list">
+          ${car.slots.map(sl => `
+            <div class="slot ${sl.partId ? 'done' : ''}">
+              <span class="slot-ic">${sl.partId
+                ? `<img class="slot-check" src="assets/ui/icon-check.png" alt="" onerror="this.replaceWith('✔')">`
+                : partIcon(sl.key)}</span>
+              <div class="slot-txt">
+                <b>${sl.name}</b>
+                <small>${sl.partId ? `${sl.partName} · ${sl.quality === 2 ? 'идеал' : 'рабочая'}` : 'свободно'}</small>
+              </div>
+              ${sl.partId ? '' : `<button class="mini" data-find="${sl.key}">Найти ›</button>`}
+            </div>`).join('')}
+        </div>
+
+        ${freeSlots.length && fitsInv.length ? `
+          <h3 class="sect">Подходит из инвентаря</h3>
+          <div class="inv-list">
+            ${fitsInv.map(p => `
+              <div class="inv-row">
+                <span class="slot-ic">${partIcon(p.slot)}</span>
+                <div class="slot-txt"><b>${p.name}</b><small>${p.slotName} · ${fmt(p.value)} ₽</small></div>
+                <button class="mini gold" data-install="${p.id}" data-slot="${p.slot}">Поставить</button>
+              </div>`).join('')}
+          </div>` : ''}
+
+        <button class="cta" data-find-first="${freeSlots.length ? freeSlots[0].key : ''}">
+          ${freeSlots.length ? 'Найти деталь' : 'Купить тюнинг'}
+        </button>
+        <div class="row2">
+          <button class="cta ghost" data-goto="garage">В гараж</button>
+          <button class="cta ghost" data-goto="market">На рынок</button>
+        </div>
+      </section>`;
+  }
+
+  function confirmInstall(partId, slotKey) {
+    const s = snap();
+    const p = s.parts.find(x => x.id === partId);
+    const car = s.cars.find(c => c.id === ui.activeCar);
+    if (!p || !car) return;
+    const model = D.modelById(car.modelId);
+    const slotName = D.SLOT_INFO[slotKey].name;
+
+    openConfirm('Установить деталь?',
+      `${p.name}<br>на ${model.brand} ${model.name}, слот «${slotName}».`,
+      'Установить', () => {
+        try {
+          S.installPart({ userId: me, carId: car.id, slotKey, partId, key: `inst:${car.id}:${slotKey}:${partId}` });
+          save(); closeSheet(); render(); toast('Деталь установлена');
+        } catch (e) { errToast(e); }
+      });
+  }
+
+  /* ── гараж ────────────────────────────────────────── */
+  function renderGarage() {
+    const s = snap();
+    const orders = s.orders;
+    const myListings = s.listings;
+
+    $('#view').innerHTML = `
+      <section class="garage">
+        <h1 class="page">Гараж</h1>
+
+        <div class="stat-grid">
+          <div><b>${s.cars.length}</b><span>машин</span></div>
+          <div><b>${s.stats.built}</b><span>собрано</span></div>
+          <div><b>${s.stats.won}</b><span>выиграно</span></div>
+        </div>
+
+        <div class="order-row scrap-row">
+          <div class="slot-txt"><b>Лом · ${s.scrap}</b><small>1 500 ₽ за единицу, сдаётся системe</small></div>
+          <button class="mini gold" data-scrap="1" ${s.scrap ? '' : 'disabled'}>Сдать</button>
+        </div>
+
+        <h3 class="sect">Бригада · ${s.invite.count}</h3>
+        <div class="ref-card">
+          <div class="ref-top">
+            <b>${s.invite.code}</b>
+            <button class="mini gold" data-share="1">Пригласить</button>
+          </div>
+          <p class="ref-line">
+            +${Math.round(s.invite.bonus * 100)}% к продажам ·
+            ${s.invite.next ? `веха ${s.invite.next}: ещё ${s.invite.next - s.invite.count}` : 'все вехи взяты'}
+          </p>
+          ${s.invite.friends.length ? `<div class="ref-friends">
+            ${s.invite.friends.map(f => `<span class="pill">${f.name}</span>`).join('')}
+          </div>` : ''}
+        </div>
+
+        <h3 class="sect">Машины</h3>
+        ${s.cars.length ? s.cars.map(c => `
+          <button class="car-row" data-open-car="${c.id}">
+            ${carArt(c.modelId, 'thumb')}
+            <div class="slot-txt">
+              <b>${c.model.brand} ${c.model.name}</b>
+              <small>${c.status === 'built' ? 'собран' : c.status === 'auction' ? 'на торгах' : c.status === 'exchange' ? 'в обмене' : 'в работе'} · ${c.filled}/${c.total} · ${fmt(c.value)} ₽</small>
+              <div class="bar sm"><i style="width:${c.progress}%"></i></div>
+            </div>
+          </button>`).join('') : '<p class="muted">Пусто. Начни со стартового заказа в каталоге.</p>'}
+
+        <h3 class="sect">Детали · ${s.parts.length}</h3>
+        ${s.parts.length ? `<div class="inv-grid">
+          ${s.parts.map(p => `
+            <div class="part-card">
+              <span class="slot-ic">${partIcon(p.slot)}</span>
+              <div class="part-name">${p.name}</div>
+              <div class="part-sub">${p.slotName} · ${p.quality === 2 ? 'идеал' : 'рабочая'}</div>
+              <div class="part-val">${fmt(p.value)} ₽</div>
+              <div class="part-actions">
+                <button class="mini" data-buyback="${p.id}">Продать</button>
+                <button class="mini gold" data-listpart="${p.id}">На рынок</button>
+              </div>
+              ${p.status !== 'inventory' ? `<div class="part-lock">${p.status === 'listed' ? 'на продаже' : 'занята'}</div>` : ''}
+            </div>`).join('')}
+        </div>` : '<p class="muted">Деталей нет. Смотри рынок.</p>'}
+
+        <h3 class="sect">Заказы гаража</h3>
+        ${orders.map(o => {
+          const has = s.parts.some(p => p.status === 'inventory' && D.partById(p.defId).slot === o.slot);
+          return `<div class="order-row">
+            <div class="slot-txt">
+              <b>${o.title}</b>
+              <small>${o.status === 'done' ? 'выполнен' : `нужна деталь: ${D.SLOT_INFO[o.slot].name}`} · награда ${fmt(o.reward)} ₽</small>
+            </div>
+            ${o.status === 'done' ? '' : `<button class="mini gold" data-order="${o.id}" ${has ? '' : 'disabled'}>${has ? 'Сдать' : 'нет детали'}</button>`}
+          </div>`;
+        }).join('')}
+
+        ${myListings.length ? `<h3 class="sect">Мои объявления</h3>
+          ${myListings.map(l => `<div class="order-row">
+            <div class="slot-txt"><b>${D.partById(S.getPart(l.partId).defId).name}</b>
+            <small>${fmt(l.price)} ₽ · ${l.status === 'open' ? 'продаётся' : 'продано'}</small></div>
+          </div>`).join('')}` : ''}
+
+        ${s.lots.length ? `<h3 class="sect">Мои лоты</h3>
+          ${s.lots.map(l => `<div class="order-row">
+            <div class="slot-txt"><b>${l.model.brand} ${l.model.name}</b>
+            <small>${l.status === 'open' ? `на торгах · текущая ${fmt(l.current || l.startPrice)} ₽` : l.status === 'closed' ? `продан за ${fmt(l.finalPrice)} ₽` : 'завершён'}</small></div>
+          </div>`).join('')}` : ''}
+      </section>`;
+  }
+
+  function openCar(carId) {
+    const s = snap();
+    const c = s.cars.find(x => x.id === carId);
+    if (!c) return;
+    const active = c.status === 'garage' || c.status === 'built';
+    const stateName = c.status === 'built' ? 'собран'
+      : c.status === 'auction' ? 'на торгах'
+      : c.status === 'exchange' ? 'в обмене' : 'в работе';
+
+    sheet(`
+      ${carArt(c.modelId, 'big')}
+      <div class="sheet-head">
+        <span class="tier">${stateName.toUpperCase()}</span>
+        <h2>${c.model.brand} ${c.model.name}</h2>
+        <p class="year">${c.filled}/${c.total} · состояние ${c.condition}% · оценка ${fmt(c.value)} ₽</p>
+      </div>
+
+      <div class="passport">
+        <span class="pill">${c.passport.generation !== 'base' ? 'Поколение ' + c.passport.generation : 'Поколение base'}</span>
+        <span class="pill">${c.passport.years[0]}–${c.passport.years[1]}</span>
+        <span class="pill">${bodyName(c.passport.body)}</span>
+        ${c.edition ? `<span class="pill">№${c.edition} из ${c.limit}</span>` : ''}
+      </div>
+
+      ${c.serviceDue ? `<div class="result warn">Сервис просрочен — работы и продажа заблокированы</div>` : ''}
+
+      ${active ? `
+        <button class="cta" data-open-project="${c.id}">Открыть проект</button>
+        ${c.serviceCost ? `<button class="cta ghost" data-service="${c.id}">Сервис · ${fmt(c.serviceCost)} ₽</button>` : ''}
+        <button class="cta ghost" data-listcar="${c.id}">Выставить на торги</button>
+      ` : `<p class="fine">Пока экземпляр участвует в сделке, его нельзя разбирать или менять.</p>`}
+    `);
+  }
+
+  function openListCarSheet(carId) {
+    const s = snap();
+    const c = s.cars.find(x => x.id === carId);
+    if (!c) return;
+    const commission = S.db.config.commission;
+    const start = Math.max(1000, Math.round(c.value * 0.6 / 1000) * 1000);
+
+    sheet(`
+      <div class="sheet-head">
+        <span class="tier">ТОРГИ</span>
+        <h2>${c.model.brand} ${c.model.name}</h2>
+        <p class="year">Старт, шаг и время задаёт сервер. Комиссия ${Math.round(commission * 100)}% с продажи.</p>
+      </div>
+
+      <label class="lbl">Стартовая цена, ₽</label>
+      <input class="field" id="lotPrice" type="number" inputmode="numeric" value="${start}" min="1000" step="1000">
+
+      <label class="lbl">Шаг ставки, ₽</label>
+      <input class="field" id="lotStep" type="number" inputmode="numeric" value="5000" min="500" step="500">
+
+      <label class="lbl">Длительность, минут</label>
+      <input class="field" id="lotMins" type="number" inputmode="numeric" value="30" min="1" max="1440">
+
+      <p class="fine" id="feeLine"></p>
+      <button class="cta" id="lotGo">Выставить на торги</button>
+    `);
+
+    const priceEl = $('#lotPrice'), stepEl = $('#lotStep'), minsEl = $('#lotMins');
+    const fee = () => {
+      const p = Math.max(0, Math.round(Number(priceEl.value) || 0));
+      const f = Math.round(p * commission);
+      $('#feeLine').textContent = `При продаже за ${fmt(p)} ₽ комиссия ${fmt(f)} ₽, на счёт ${fmt(p - f)} ₽.`;
+    };
+    priceEl.addEventListener('input', fee);
+    fee();
+
+    $('#lotGo').onclick = () => {
+      try {
+        S.listCar({
+          userId: me, carId,
+          price: Number(priceEl.value), step: Number(stepEl.value), minutes: Number(minsEl.value),
+          key: `lc:${me}:${carId}:${Date.now()}`,
+        });
+        save(); closeSheet();
+        ui.marketTab = 'lots';
+        go('market');
+        toast('Лот выставлен');
+      } catch (e) { errToast(e); }
+    };
+  }
+
+  /* ── рынок ────────────────────────────────────────── */
+  function renderMarket() {
+    const tabs = `
+      <div class="seg">
+        ${segBtn('lots', 'Лоты', 'icon-auction.png')}
+        ${segBtn('parts', 'Детали', 'icon-bolt.png')}
+        ${segBtn('exchange', 'Обмен', 'icon-exchange.png')}
+      </div>`;
+
+    $('#view').innerHTML = `<section class="market">
+      <h1 class="page">Рынок</h1>
+      ${tabs}
+      <div id="marketBody"></div>
+    </section>`;
+
+    if (ui.marketTab === 'lots') renderLots();
+    else if (ui.marketTab === 'parts') renderParts();
+    else renderExchange();
+  }
+
+  const segBtn = (id, label, icon) =>
+    `<button class="seg-btn ${ui.marketTab === id ? 'on' : ''}" data-seg="${id}">
+      <img src="assets/ui/${icon}" alt="" onerror="this.remove()"><span>${label}</span>
+    </button>`;
+
+  function renderLots() {
+    S.refreshSystemLots(4);
+    const f = ui.lotFilter;
+    const lots = S.lots({ modelId: f.model, max: f.max, minCondition: f.cond });
+    const s = snap();
+    const dream = s.watch[0];
+
+    $('#marketBody').innerHTML = `
+      <div class="filter-row">
+        <select class="select" id="fModel">
+          <option value="">Все модели</option>
+          ${D.MODELS.map(m => `<option value="${m.id}" ${f.model === m.id ? 'selected' : ''}>${m.brand} ${m.name}</option>`).join('')}
+        </select>
+        <select class="select" id="fCond">
+          <option value="">Любое состояние</option>
+          <option value="50" ${f.cond === 50 ? 'selected' : ''}>от 50%</option>
+          <option value="70" ${f.cond === 70 ? 'selected' : ''}>от 70%</option>
+        </select>
+        <select class="select" id="fMax">
+          <option value="">Любая цена</option>
+          <option value="30000" ${f.max === 30000 ? 'selected' : ''}>до 30 000 ₽</option>
+          <option value="60000" ${f.max === 60000 ? 'selected' : ''}>до 60 000 ₽</option>
+          <option value="120000" ${f.max === 120000 ? 'selected' : ''}>до 120 000 ₽</option>
+        </select>
+      </div>
+
+      ${dream ? `<p class="hint left">Подборка по мечте: ${D.modelById(dream).brand} ${D.modelById(dream).name}</p>` : ''}
+
+      <div class="lot-list">
+        ${lots.length ? lots.map(lotCard).join('') : `
+          <div class="empty-media">
+            <img src="assets/ui/empty-auction.png" alt="" onerror="this.remove()">
+            <b>Подходящих лотов нет</b>
+            <p>Смени фильтр или добавь модель в желаемое — сообщим, когда появится экземпляр.</p>
+          </div>`}
+      </div>`;
+  }
+
+  function lotCard(l) {
+    const m = l.model;
+    const partsCount = l.spec && l.spec.slots
+      ? (l.spec.filled != null ? l.spec.filled : l.spec.slots.length)
+      : 0;
+    return `<button class="lot-card" data-lot="${l.id}">
+      ${carArt(m.id, 'lot-art')}
+      <div class="lot-body">
+        <div class="lot-top">
+          <span class="badge ${l.isSystem ? 'sys' : 'user'}">${l.isSystem ? 'РАЗБОРКА' : 'ИГРОК'}</span>
+          <span class="lot-time" data-ts="${l.endsAt}">${timeLeft(l.endsAt)}</span>
+        </div>
+        <div class="lot-name">${m.brand} ${m.name}</div>
+        <div class="lot-meta">Состояние ${l.condition}% · ${partsCount ? `${partsCount} дет.` : 'пустая комплектация'}</div>
+        <div class="lot-price">
+          <b>${fmt(l.current || l.startPrice)} ₽</b>
+          <span>${l.current ? 'ставка' : 'старт'} · шаг ${fmt(l.step)}</span>
+        </div>
+      </div>
+    </button>`;
+  }
+
+  function openLot(lotId) {
+    const s = snap();
+    const l = S.lotView(S.db.lots[lotId], me);
+    const m = l.model;
+    const parts = ((l.spec && l.spec.slots) || []).filter(p => p.partName);
+    const closed = l.status !== 'open' || S.now() >= l.endsAt;
+    const iWin = l.winnerId === me;
+    const leader = l.leaderId === me;
+
+    let statusHtml = '';
+    if (l.status === 'closed' || l.status === 'expired') {
+      statusHtml = `<div class="result ${iWin ? 'ok' : ''}">
+        ${iWin ? 'Выиграл · машина в гараже' : l.winnerId ? 'Лот завершён · выиграл другой игрок' : 'Лот завершён без ставок'}
+      </div>`;
+    } else if (leader) {
+      statusHtml = `<div class="result ok">
+        <img class="ic-inline" src="assets/ui/icon-reserved.png" alt="" onerror="this.remove()">
+        Вы лидируете · зарезервировано ${fmt(l.reservedForMe)} ₽
+      </div>`;
+    } else if (l.myBids.length) {
+      statusHtml = `<div class="result warn">Вашу ставку перебили</div>`;
+    } else if (closed) {
+      statusHtml = `<div class="result">Торги завершены</div>`;
+    }
+
+    const min = l.minBid;
+    sheet(`
+      ${carArt(m.id, 'big')}
+      <div class="sheet-head">
+        <div class="lot-top">
+          <span class="badge ${l.isSystem ? 'sys' : 'user'}">${l.isSystem ? 'РАЗБОРКА' : 'ПРОДАВЕЦ: ' + l.sellerName}</span>
+          <span class="lot-time" data-ts="${l.endsAt}">${timeLeft(l.endsAt)}</span>
+        </div>
+        <h2>${m.brand} ${m.name}</h2>
+        <p class="year">${m.year} · состояние ${l.condition}% · ${l.bidsCount} ставок</p>
+      </div>
+
+      ${parts.length ? `<div class="installed">
+        <span class="lbl">В комплектации</span>
+        ${parts.map(p => `<span class="pill">${p.partName || p.name || 'деталь'}</span>`).join('')}
+      </div>` : `<p class="fine left">Пустая комплектация — придётся искать всё самому.</p>`}
+
+      <div class="bid-grid">
+        <div><b>${fmt(l.current || l.startPrice)} ₽</b><span>${l.current ? 'текущая' : 'старт'}</span></div>
+        <div><b>${fmt(l.step)} ₽</b><span>шаг</span></div>
+        <div><b data-ts="${l.endsAt}">${timeLeft(l.endsAt)}</b><span>до конца</span></div>
+      </div>
+
+      ${statusHtml}
+
+      ${!closed ? `
+        <div class="bid-box">
+          <label class="lbl">Ваша ставка</label>
+          <div class="bid-input">
+            <input id="bidAmount" type="number" inputmode="numeric" value="${min}" min="${min}" step="${l.step}">
+            <button class="mini" data-quick="1">+шаг</button>
+          </div>
+          <button class="cta" id="bidBtn" ${leader ? 'disabled' : ''}>
+            ${leader ? 'Вы уже лидируете' : `Поставить ${fmt(min)} ₽`}
+          </button>
+          <p class="fine">Резерв списывается только при победе. Ставку можно перебить — деньги вернутся.</p>
+        </div>` : ''}
+
+      ${closed && !iWin ? `<button class="cta ghost" data-lots-model="${m.id}">Другие экземпляры</button>` : ''}
+      ${iWin ? `<button class="cta" data-goto="garage">В гараж</button>` : ''}
+    `);
+
+    const input = $('#bidAmount');
+    if (input) {
+      input.addEventListener('input', () => {
+        const v = Math.max(min, Math.round(Number(input.value) || 0));
+        $('#bidBtn').textContent = `Поставить ${fmt(v)} ₽`;
+      });
+    }
+
+    const quick = $('[data-quick]');
+    if (quick) quick.onclick = () => {
+      const v = Math.round(Number(input.value) || min) + l.step;
+      input.value = v;
+      $('#bidBtn').textContent = `Поставить ${fmt(v)} ₽`;
+    };
+
+    const btn = $('#bidBtn');
+    if (btn && !leader) btn.onclick = () => {
+      const amount = Math.round(Number(input.value) || 0);
+      btn.disabled = true;
+      try {
+        S.placeBid({ userId: me, lotId: l.id, amount, key: `bid:${me}:${l.id}:${amount}:${Date.now()}` });
+        save();
+        toast('Ставка принята');
+        render();
+        openLot(l.id);
+      } catch (e) {
+        btn.disabled = false;
+        errToast(e);
+      }
+    };
+  }
+
+  function renderParts() {
+    const s = snap();
+    const model = ui.activeCar ? (s.cars.find(c => c.id === ui.activeCar) || {}).modelId : null;
+    const m = model ? D.modelById(model) : null;
+    const list = S.partListings({ slot: ui.partSlot });
+
+    $('#marketBody').innerHTML = `
+      <div class="filters">
+        <button class="chip ${!ui.partSlot ? 'on' : ''}" data-slot-filter="">Все</button>
+        ${Object.keys(D.SLOT_INFO).map(k =>
+          `<button class="chip ${ui.partSlot === k ? 'on' : ''}" data-slot-filter="${k}">${D.SLOT_INFO[k].name}</button>`).join('')}
+      </div>
+
+      ${m ? `<p class="hint left">Подбираем для ${m.brand} ${m.name}</p>` : ''}
+
+      <div class="lot-list">
+        ${list.map(p => {
+          const fits = m ? D.fits(D.partById(p.defId), m) : null;
+          return `<div class="part-row">
+            <span class="slot-ic">${partIcon(p.slot)}</span>
+            <div class="slot-txt">
+              <b>${p.name}</b>
+              <small>${p.slotName} · ${p.quality === 2 ? 'идеал' : 'рабочая'} · ${p.isSystem ? 'Разборка' : p.sellerName}</small>
+              ${fits === false ? `<small class="bad">не подходит для ${m.name}</small>` : ''}
+            </div>
+            <div class="part-buy">
+              <b>${fmt(p.price)} ₽</b>
+              <button class="mini gold" data-buy="${p.id}">Купить</button>
+            </div>
+          </div>`;
+        }).join('')}
+      </div>`;
+  }
+
+  function renderExchange() {
+    const s = snap();
+    const incoming = s.offers.filter(o => o.incoming && o.status === 'pending');
+    const outgoing = s.offers.filter(o => o.mine);
+    const done = s.offers.filter(o => !o.incoming && !o.mine);
+
+    const row = (o) => `<button class="offer-row" data-offer="${o.id}">
+      <div class="slot-txt">
+        <b>${o.incoming ? `От ${o.fromName}` : `Для ${o.toName}`}</b>
+        <small>Отдаю ${o.give.cars.length + o.give.parts.length} + ${fmt(o.give.money)} ₽ · получаю ${o.want.cars.length + o.want.parts.length} + ${fmt(o.want.money)} ₽</small>
+      </div>
+      <span class="status ${o.status}">${statusName(o.status)}</span>
+    </button>`;
+
+    $('#marketBody').innerHTML = `
+      <div class="ex-head">
+        <div class="slot-txt"><b>Прямой обмен</b><small>Машины, детали и деньги — одной сделкой</small></div>
+        <button class="mini gold" id="newOffer">Создать</button>
+      </div>
+
+      ${incoming.length ? `<h3 class="sect">Входящие</h3>${incoming.map(row).join('')}` : ''}
+      ${outgoing.length ? `<h3 class="sect">Мои предложения</h3>${outgoing.map(row).join('')}` : ''}
+      ${done.length ? `<h3 class="sect">История</h3>${done.map(row).join('')}` : ''}
+      ${!incoming.length && !outgoing.length && !done.length ? `
+        <div class="empty-media">
+          <img src="assets/ui/empty-exchange.png" alt="" onerror="this.remove()">
+          <b>Пока нет предложений</b>
+          <p>Создай обмен: выбери, что отдаёшь и что хочешь получить.</p>
+        </div>` : ''}
+    `;
+
+    const nb = $('#newOffer');
+    if (nb) nb.onclick = () => openExchangeBuilder();
+  }
+
+  const statusName = (s) => ({
+    pending: 'ждёт ответа', accepted: 'выполнен', declined: 'отклонён',
+    cancelled: 'отменён', countered: 'встречное', expired: 'истёк',
+  }[s] || s);
+
+  function plural(n, one, few, many) {
+    const m10 = n % 10, m100 = n % 100;
+    if (m10 === 1 && m100 !== 11) return one;
+    if (m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20)) return few;
+    return many;
+  }
+
+  function openOffer(offerId) {
+    const s = snap();
+    const o = s.offers.find(x => x.id === offerId);
+    if (!o) return;
+
+    const side = (title, arr) => `
+      <div class="ex-side">
+        <div class="ex-title">${title}</div>
+        ${arr.cars.map(c => `<div class="ex-item">${carArt(c.modelId, 'micro')}
+          <div class="slot-txt"><b>${c.model.brand} ${c.model.name}</b>
+          <small>${c.filled}/${c.total} · ${c.condition}% · ${fmt(c.value)} ₽</small></div></div>`).join('')}
+        ${arr.parts.map(p => `<div class="ex-item">
+          <span class="slot-ic">${partIcon(p.slot)}</span>
+          <div class="slot-txt"><b>${p.name}</b><small>${p.slotName} · ${fmt(p.value)} ₽</small></div></div>`).join('')}
+        ${arr.money ? `<div class="ex-item"><span class="slot-ic">₽</span>
+          <div class="slot-txt"><b>${fmt(arr.money)} ₽</b><small>игровая валюта</small></div></div>` : ''}
+        ${!arr.cars.length && !arr.parts.length && !arr.money ? '<p class="muted">Ничего</p>' : ''}
+        <div class="ex-sum">Итого: ${fmt(arr.total)} ₽</div>
+      </div>`;
+
+    sheet(`
+      <div class="sheet-head">
+        <span class="tier">ОБМЕН · ${statusName(o.status)}</span>
+        <h2>${o.incoming ? o.fromName : o.toName}</h2>
+        <p class="year">версия ${o.version} · до ${new Date(o.expiresAt).toLocaleString('ru-RU', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })}</p>
+      </div>
+      ${side('Отдаю', o.give)}
+      ${side('Получаю', o.want)}
+
+      ${o.incoming && o.status === 'pending' ? `
+        <div class="row2">
+          <button class="cta" data-accept="${o.id}">Принять</button>
+          <button class="cta ghost" data-decline="${o.id}">Отклонить</button>
+        </div>` : ''}
+    `);
+  }
+
+  function openExchangeBuilder() {
+    const s = snap();
+    const partner = 'u2';
+    const ps = S.snapshot(partner);
+    const give = { cars: new Set(), parts: new Set(), money: 0 };
+    const want = { cars: new Set(), parts: new Set(), money: 0 };
+
+    const box = (side, arrCars, arrParts, label) => `
+      <div class="ex-side">
+        <div class="ex-title">${label}</div>
+        ${arrCars.map(c => `<label class="pick">
+          <input type="checkbox" data-side="${side}" data-kind="car" value="${c.id}">
+          <span>${c.model.brand} ${c.model.name} <i>${c.filled}/${c.total} · ${fmt(c.value)} ₽</i></span>
+        </label>`).join('') || '<p class="muted">Нет машин</p>'}
+        ${arrParts.map(p => `<label class="pick">
+          <input type="checkbox" data-side="${side}" data-kind="part" value="${p.id}">
+          <span>${p.name} <i>${fmt(p.value)} ₽</i></span>
+        </label>`).join('') || '<p class="muted">Нет деталей</p>'}
+        <label class="money-line">Деньги
+          <input type="number" data-money="${side}" value="0" min="0" step="1000">
+        </label>
+      </div>`;
+
+    sheet(`
+      <div class="sheet-head">
+        <span class="tier">НОВЫЙ ОБМЕН</span>
+        <h2>С демо-игроком 2</h2>
+        <p class="year">Отметь предметы с двух сторон. Любое изменение состава — новая версия сделки.</p>
+      </div>
+      ${box('give', s.cars.filter(c => c.status === 'garage'), s.parts.filter(p => p.status === 'inventory'), 'Отдаю')}
+      ${box('want', ps.cars.filter(c => c.status === 'garage'), ps.parts.filter(p => p.status === 'inventory'), 'Получаю')}
+      <button class="cta" id="sendOffer">Отправить предложение</button>
+      <p class="fine">Вторая сторона увидит точные экземпляры и состояние. Принятие — одной транзакцией.</p>
+    `);
+
+    const body = $('#sheetBody');
+    body.onchange = (e) => {
+      const t = e.target;
+      if (t.dataset.money) {
+        const m = Math.max(0, Math.round(Number(t.value) || 0));
+        if (t.dataset.money === 'give') give.money = m; else want.money = m;
+        return;
+      }
+      const kind = t.dataset.kind, side = t.dataset.side;
+      const set = (side === 'give' ? give : want)[kind === 'car' ? 'cars' : 'parts'];
+      if (t.checked) set.add(t.value); else set.delete(t.value);
+    };
+
+    $('#sendOffer').onclick = () => {
+      try {
+        S.createExchange({
+          fromId: me, toId: partner,
+          give: { cars: [...give.cars], parts: [...give.parts], money: give.money },
+          want: { cars: [...want.cars], parts: [...want.parts], money: want.money },
+          key: `ex:${me}:${Date.now()}`,
+        });
+        save(); closeSheet(); render(); toast('Предложение отправлено');
+      } catch (e) { errToast(e); }
+    };
+  }
+
+  /* ── топ ──────────────────────────────────────────── */
+  function renderTop() {
+    const s = snap();
+    const rows = S.leaderboard();
+    $('#view').innerHTML = `
+      <section class="top-screen">
+        <h1 class="page">Топ</h1>
+        <p class="sub">Рейтинг по собранным проектам и выигранным лотам.</p>
+        <div class="lead-list">
+          ${rows.map((r, i) => `<div class="lead-row ${r.id === me ? 'me' : ''}">
+            <span class="place">${i + 1}</span>
+            <div class="slot-txt"><b>${r.name}${r.id === me ? ' · вы' : ''}</b>
+            <small>собрано ${r.built} · выиграно ${r.won} · обменов ${r.trades}</small></div>
+            <span class="lead-score">${r.built * 10 + r.won * 5 + r.trades * 3}</span>
+          </div>`).join('')}
+        </div>
+
+        <div class="stat-grid">
+          <div><b>${s.stats.built}</b><span>собрано</span></div>
+          <div><b>${s.stats.won}</b><span>лотов</span></div>
+          <div><b>${s.stats.trades}</b><span>обменов</span></div>
+        </div>
+      </section>`;
+  }
+
+  /* ── уведомления ──────────────────────────────────── */
+  function openNotifications() {
+    const s = snap();
+    const list = s.notifications.slice().reverse();
+    const groups = {};
+    list.forEach(n => { (groups[n.type] = groups[n.type] || []).push(n); });
+
+    const action = (n) => {
+      if (n.type === 'won') return `<button class="mini gold" data-act-go="garage">В гараж</button>`;
+      if (n.type === 'outbid' || n.type === 'lost') return `<button class="mini" data-act-lots="1">Другие лоты</button>`;
+      if (n.type === 'offer') return `<button class="mini gold" data-act-go="market">Открыть</button>`;
+      return '';
+    };
+
+    sheet(`
+      <div class="sheet-head"><h2>Уведомления</h2>
+      <p class="year">${list.length} ${plural(list.length, 'событие', 'события', 'событий')} · история хранится в приложении</p></div>
+      ${list.length ? Object.keys(groups).map(k => `
+        <div class="notif-group">
+          <div class="notif-type">${typeName(k)} · ${groups[k].length}</div>
+          ${groups[k].map(n => `<div class="notif">
+            <div class="notif-body"><b>${n.title}</b><small>${n.text}</small></div>
+            ${action(n)}
+          </div>`).join('')}
+        </div>`).join('') : '<p class="muted">Пока тихо. Ставки и обмены появятся здесь.</p>'}
+    `);
+
+    S.markNotificationsRead(me);
+    save();
+    refreshHeader();
+  }
+
+  const typeName = (t) => ({
+    won: 'Выигранные лоты', outbid: 'Перебитые ставки', lost: 'Завершённые лоты',
+    offer: 'Обмен', offer_declined: 'Обмен', trade_done: 'Обмен', order: 'Заказы',
+    starter: 'Старт', part: 'Рынок', built: 'Проекты', sold: 'Продажи', leading: 'Ставки',
+    watch: 'Желаемое', listed: 'Продажи',
+  }[t] || 'События');
+
+  /* ── демо-панель ──────────────────────────────────── */
+  function openDemo() {
+    const s = snap();
+    const met = S.metrics();
+    sheet(`
+      <div class="sheet-head"><span class="tier">ДЕМО</span><h2>Управление срезом</h2>
+      <p class="year">Второй игрок — демонстрационный аккаунт, не скрытый NPC.</p></div>
+
+      <div class="demo-block">
+        <span class="lbl">Кто играет</span>
+        <div class="row2">
+          <button class="cta ${me === 'u1' ? '' : 'ghost'}" data-as="u1">Игрок 1</button>
+          <button class="cta ${me === 'u2' ? '' : 'ghost'}" data-as="u2">Демо-игрок 2</button>
+        </div>
+      </div>
+
+      <div class="demo-block">
+        <span class="lbl">Время торгов</span>
+        <div class="row2">
+          <button class="cta ghost" data-tick="60">+1 мин</button>
+          <button class="cta ghost" data-tick="1200">Закрыть всё</button>
+        </div>
+      </div>
+
+      <div class="metrics">
+        <div><b>${fmt(met.balance)}</b><span>валюты</span></div>
+        <div><b>${fmt(met.reserved)}</b><span>в резерве</span></div>
+        <div><b>${met.openLots}</b><span>лотов</span></div>
+        <div><b>${met.carsBuilt}</b><span>собрано</span></div>
+        <div><b>${met.deliveries}</b><span>битков</span></div>
+        <div><b>${met.referrals}</b><span>в бригадах</span></div>
+      </div>
+
+      <button class="cta ghost" data-devinvite="1">Симулировать друга</button>
+      <button class="cta ghost" data-reset="1">Сбросить игру</button>
+    `);
+  }
+
+  /* ── подтверждение ────────────────────────────────── */
+  function openConfirm(title, text, okLabel, onOk) {
+    sheet(`
+      <div class="sheet-head"><h2>${title}</h2><p class="year">${text}</p></div>
+      <button class="cta" id="okBtn">${okLabel}</button>
+      <button class="cta ghost" data-close="1">Отмена</button>
+    `);
+    $('#okBtn').onclick = onOk;
+  }
+
+  /* ── события ──────────────────────────────────────── */
+  document.addEventListener('click', (e) => {
+    const t = e.target;
+
+    const tab = t.closest('.tab');
+    if (tab) { go(tab.dataset.tab); return; }
+
+    const f = t.closest('[data-filter]');
+    if (f) { ui.filter = f.dataset.filter; ui.limit = 24; renderCatalog(); return; }
+
+    const hotBtn = t.closest('[data-hot]');
+    if (hotBtn) { ui.hotOnly = !ui.hotOnly; ui.limit = 24; renderCatalog(); return; }
+
+    const more = t.closest('[data-more]');
+    if (more) { ui.limit += 24; renderCatalog(); return; }
+
+    const mdl = t.closest('[data-model]');
+    if (mdl) { openModel(mdl.dataset.model); return; }
+
+    const gl = t.closest('[data-goto]');
+    if (gl) { closeSheet(); go(gl.dataset.goto); return; }
+
+    const ag = t.closest('[data-act-go]');
+    if (ag) { closeSheet(); go(ag.dataset.actGo); return; }
+
+    const al = t.closest('[data-act-lots]');
+    if (al) { ui.marketTab = 'lots'; closeSheet(); go('market'); return; }
+
+    const lotsBtn = t.closest('[data-lots]');
+    if (lotsBtn) {
+      ui.marketTab = 'lots';
+      ui.lotFilter.model = lotsBtn.dataset.lots;
+      closeSheet(); go('market'); return;
+    }
+
+    const lotsModel = t.closest('[data-lots-model]');
+    if (lotsModel) {
+      ui.marketTab = 'lots';
+      ui.lotFilter.model = lotsModel.dataset.lotsModel;
+      closeSheet(); go('market'); return;
+    }
+
+    const w = t.closest('[data-watch]');
+    if (w) {
+      const modelId = w.dataset.watch;
+      S.watch({ userId: me, modelId });
+      save();
+      openModel(modelId);
+      toast('Список желаемого обновлён');
+      return;
+    }
+
+    const st = t.closest('[data-starter]');
+    if (st) { starterSheet(st.dataset.starter); return; }
+
+    const strip = t.closest('[data-strip]');
+    if (strip) { startStrip(strip.dataset.strip); return; }
+
+    const insp = t.closest('[data-inspect]');
+    if (insp) {
+      try {
+        S.inspect({ userId: me, deliveryId: insp.dataset.inspect, key: `ins:${me}:${insp.dataset.inspect}` });
+        save(); render(); toast('Диагностика готова');
+      } catch (e) { errToast(e); }
+      return;
+    }
+
+    const srv = t.closest('[data-service]');
+    if (srv) {
+      try {
+        S.payService({ userId: me, carId: srv.dataset.service, key: `srv:${me}:${srv.dataset.service}:${Date.now()}` });
+        save(); render(); toast('Сервис оплачен');
+      } catch (e) { errToast(e); }
+      return;
+    }
+
+    const call = t.closest('[data-call]');
+    if (call) {
+      try {
+        S.callDelivery({ userId: me, key: `call:${me}:${Date.now()}` });
+        save(); render(); toast('Донор вызван');
+      } catch (e) { errToast(e); }
+      return;
+    }
+
+    const scrap = t.closest('[data-scrap]');
+    if (scrap) {
+      try {
+        const r = S.sellScrap({ userId: me, key: `scrap:${me}:${Date.now()}` });
+        save(); render(); toast(`Сдано ${r.amount} · +${fmt(r.price)} ₽`);
+      } catch (e) { errToast(e); }
+      return;
+    }
+
+    const share = t.closest('[data-share]');
+    if (share) {
+      const s = snap();
+      const link = s.invite.link;
+      const text = `Собираю тачку в «Разборке». Заходи по ссылке — новичку 15 000 ₽ и донор: ${link}`;
+      try {
+        const tg = window.Telegram && window.Telegram.WebApp;
+        if (tg && tg.openTelegramLink) {
+          tg.openTelegramLink('https://t.me/share/url?url=' + encodeURIComponent(link) +
+            '&text=' + encodeURIComponent(text));
+        } else if (navigator.clipboard) {
+          navigator.clipboard.writeText(text);
+          toast('Приглашение скопировано');
+        } else {
+          toast(link);
+        }
+      } catch (e) { toast(link); }
+      return;
+    }
+
+    const devInv = t.closest('[data-devinvite]');
+    if (devInv) {
+      try {
+        const r = S.devInvite({ userId: me, key: `dev:${me}:${Date.now()}` });
+        save(); closeSheet(); render(); toast(`В бригаде ${r.count}`);
+      } catch (e) { errToast(e); }
+      return;
+    }
+
+    const oc = t.closest('[data-open-car]');
+    if (oc) { openCar(oc.dataset.openCar); return; }
+
+    const op = t.closest('[data-open-project]');
+    if (op) { ui.activeCar = op.dataset.openProject; closeSheet(); go('project'); return; }
+
+    const lc = t.closest('[data-listcar]');
+    if (lc) { openListCarSheet(lc.dataset.listcar); return; }
+
+    const car = t.closest('[data-car]');
+    if (car) { ui.activeCar = car.dataset.car; renderProject(); return; }
+
+    const find = t.closest('[data-find]');
+    if (find) {
+      ui.marketTab = 'parts';
+      ui.partSlot = find.dataset.find;
+      go('market'); return;
+    }
+
+    const findFirst = t.closest('[data-find-first]');
+    if (findFirst) {
+      ui.marketTab = 'parts';
+      ui.partSlot = findFirst.dataset.findFirst || null;
+      go('market'); return;
+    }
+
+    const inst = t.closest('[data-install]');
+    if (inst) { confirmInstall(inst.dataset.install, inst.dataset.slot); return; }
+
+    const seg = t.closest('[data-seg]');
+    if (seg) { ui.marketTab = seg.dataset.seg; renderMarket(); return; }
+
+    const sf = t.closest('[data-slot-filter]');
+    if (sf) { ui.partSlot = sf.dataset.slotFilter || null; renderParts(); return; }
+
+    const lot = t.closest('[data-lot]');
+    if (lot) { openLot(lot.dataset.lot); return; }
+
+    const buy = t.closest('[data-buy]');
+    if (buy) {
+      try {
+        S.buyPart({ userId: me, listingId: buy.dataset.buy, key: `buy:${me}:${buy.dataset.buy}` });
+        save(); render(); toast('Деталь куплена');
+      } catch (err) { errToast(err); }
+      return;
+    }
+
+    const bb = t.closest('[data-buyback]');
+    if (bb) {
+      try {
+        const r = S.buyback({ userId: me, partId: bb.dataset.buyback, key: `bb:${me}:${bb.dataset.buyback}` });
+        save(); render(); toast(`Продано за ${fmt(r.price)} ₽`);
+      } catch (err) { errToast(err); }
+      return;
+    }
+
+    const lp = t.closest('[data-listpart]');
+    if (lp) {
+      const s = snap();
+      const p = s.parts.find(x => x.id === lp.dataset.listpart);
+      if (p) {
+        const price = Math.round(p.value * 0.8);
+        S.listPart({ userId: me, partId: p.id, price, key: `lp:${me}:${p.id}` });
+        save(); render(); toast(`Выставлено за ${fmt(price)} ₽`);
+      }
+      return;
+    }
+
+    const ord = t.closest('[data-order]');
+    if (ord) {
+      try {
+        const r = S.completeOrder({ userId: me, orderId: ord.dataset.order, key: `ord:${me}` });
+        save(); render(); toast(`+${fmt(r.reward)} ₽`);
+      } catch (err) { errToast(err); }
+      return;
+    }
+
+    const offerBtn = t.closest('[data-offer]');
+    if (offerBtn) { openOffer(offerBtn.dataset.offer); return; }
+
+    const acc = t.closest('[data-accept]');
+    if (acc) {
+      try {
+        S.respondExchange({ userId: me, offerId: acc.dataset.accept, action: 'accept', key: `acc:${acc.dataset.accept}:${me}` });
+        save(); closeSheet(); render(); toast('Обмен завершён');
+      } catch (err) { errToast(err); }
+      return;
+    }
+
+    const dec = t.closest('[data-decline]');
+    if (dec) {
+      try {
+        S.respondExchange({ userId: me, offerId: dec.dataset.decline, action: 'decline', key: `dec:${dec.dataset.decline}:${me}` });
+        save(); closeSheet(); render(); toast('Предложение отклонено');
+      } catch (err) { errToast(err); }
+      return;
+    }
+
+    const as = t.closest('[data-as]');
+    if (as) { me = as.dataset.as; save(); closeSheet(); go(ui.tab); toast('Игрок переключён'); return; }
+
+    const tick = t.closest('[data-tick]');
+    if (tick) {
+      S.advance(Number(tick.dataset.tick) * 1000);
+      const closed = S.closeDueLots();
+      save(); closeSheet(); render();
+      toast(closed.length ? `Завершено лотов: ${closed.length}` : 'Время сдвинуто');
+      return;
+    }
+
+    const reset = t.closest('[data-reset]');
+    if (reset) { S.reset(); me = 'u1'; save(); closeSheet(); ui.activeCar = null; go('catalog'); toast('Игра сброшена'); return; }
+
+    const closeBtn = t.closest('[data-close]');
+    if (closeBtn) { closeSheet(); return; }
+
+    if (t.closest('#sheet') && !t.closest('.sheet-body')) closeSheet();
+  });
+
+  $('#tabs').addEventListener('click', (e) => {
+    const b = e.target.closest('.tab');
+    if (b) go(b.dataset.tab);
+  });
+
+  $('#bell').onclick = openNotifications;
+  $('#demoFab').onclick = openDemo;
+
+  document.addEventListener('input', (e) => {
+    if (e.target.id !== 'search') return;
+    ui.q = e.target.value;
+    ui.limit = 24;
+    const caret = e.target.selectionStart;
+    renderCatalog();
+    const el = $('#search');
+    if (el) {
+      el.focus();
+      try { el.setSelectionRange(caret, caret); } catch (err) { /* ignore */ }
+    }
+  });
+
+  document.addEventListener('change', (e) => {
+    if (e.target.id === 'fEra') { ui.era = e.target.value; ui.limit = 24; renderCatalog(); }
+    if (e.target.id === 'fBody') { ui.body = e.target.value; ui.limit = 24; renderCatalog(); }
+    if (e.target.id === 'fMarket') { ui.market = e.target.value; ui.limit = 24; renderCatalog(); }
+    if (e.target.id === 'fPrice') { ui.priceMax = Number(e.target.value) || 0; ui.limit = 24; renderCatalog(); }
+    if (e.target.id === 'fAvail') { ui.onlyAvailable = e.target.checked; ui.limit = 24; renderCatalog(); }
+    if (e.target.id === 'fModel') { ui.lotFilter.model = e.target.value || null; renderLots(); }
+    if (e.target.id === 'fCond') { ui.lotFilter.cond = Number(e.target.value) || null; renderLots(); }
+    if (e.target.id === 'fMax') { ui.lotFilter.max = Number(e.target.value) || null; renderLots(); }
+  });
+
+  /* ── таймеры ──────────────────────────────────────── */
+  setInterval(() => {
+    document.querySelectorAll('[data-ts]').forEach(el => {
+      el.textContent = timeLeft(Number(el.dataset.ts));
+    });
+    const due = Object.values(S.db.lots).some(l => l.status === 'open' && l.endsAt <= S.now());
+    if (due) {
+      const closed = S.closeDueLots();
+      if (closed.length) {
+        save(); render();
+        if (closed.some(c => c.winnerId === me)) toast('Машина в гараже');
+      }
+    }
+  }, 1000);
+
+  /* ── старт ────────────────────────────────────────── */
+  document.body.dataset.tab = ui.tab;
+  render();
+  save();
+})();

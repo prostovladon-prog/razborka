@@ -1,0 +1,11 @@
+services:
+  razborka:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      BOT_TOKEN: ${BOT_TOKEN}
+      PORT: "8080"
+    volumes:
+      - ./server/db.json:/app/server/db.json
+    restart: unless-stopped

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Разборка — проверка ширин</title>
+<style>
+  :root { color-scheme: dark; }
+  body {
+    margin: 0; padding: 12px; background: #15171c;
+    font: 12px/1.4 system-ui, sans-serif; color: #9aa1ad;
+    zoom: .8;
+  }
+  .row { display: flex; gap: 14px; align-items: flex-start; }
+  figure { margin: 0; background: #000; border-radius: 10px; overflow: hidden; flex: 0 0 auto; }
+  figcaption { padding: 7px 10px; font-weight: 800; letter-spacing: .1em; color: #f2c14e; font-size: 11px; }
+  iframe { display: block; border: 0; background: #000; height: 810px; }
+</style>
+</head>
+<body>
+<div class="row" id="row"></div>
+<script>
+  const widths = [320, 375, 390, 430];
+  const screen = new URLSearchParams(location.search).get('s') || 'catalog';
+  const row = document.getElementById('row');
+
+  widths.forEach(w => {
+    const fig = document.createElement('figure');
+    fig.innerHTML = `<figcaption>${w} px</figcaption><iframe src="index.html" style="width:${w}px"></iframe>`;
+    row.appendChild(fig);
+  });
+
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+  async function apply(d) {
+    if (!d) return;
+    if (screen === 'project') {
+      d.querySelector('#sheet')?.classList.remove('open');
+      d.querySelector('[data-tab=project]')?.click();
+      await sleep(350);
+      if (!d.querySelector('.slot-list')) {
+        d.querySelector('[data-tab=catalog]')?.click(); await sleep(220);
+        d.querySelector('.car-card')?.click(); await sleep(220);
+        d.querySelector('[data-starter]')?.click(); await sleep(260);
+        d.querySelector('[data-slotpick]')?.click(); await sleep(220);
+        d.querySelector('[data-claim]')?.click(); await sleep(520);
+        d.querySelector('[data-tab=project]')?.click();
+      }
+    }
+    if (screen === 'market') d.querySelector('[data-tab=market]')?.click();
+    if (screen === 'card') d.querySelector('.car-card')?.click();
+  }
+
+  setTimeout(() => {
+    document.querySelectorAll('iframe').forEach(f => {
+      try { apply(f.contentDocument); } catch (e) { /* ignore */ }
+    });
+  }, 1200);
+</script>
+</body>
+</html>
