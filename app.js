@@ -17,11 +17,29 @@
     try {
       tg.ready();
       tg.expand();
-      if (!tg.isFullscreen && tg.isVersionAtLeast('8.0')) tg.requestFullscreen();
+
+      const canFullscreen = typeof tg.isVersionAtLeast !== 'function' || tg.isVersionAtLeast('8.0');
+      if (tg.requestFullscreen && !tg.isFullscreen && canFullscreen) {
+        try { tg.requestFullscreen(); } catch (e) { /* ignore */ }
+      }
       if (tg.disableVerticalSwipes) tg.disableVerticalSwipes();
       if (tg.setHeaderColor) tg.setHeaderColor('#0b0c0e');
       if (tg.setBackgroundColor) tg.setBackgroundColor('#0b0c0e');
       if (tg.setBottomBarColor) tg.setBottomBarColor('#0b0c0e');
+
+      const applyInsets = () => {
+        const top = ((tg.contentSafeAreaInset && tg.contentSafeAreaInset.top) || 0) +
+                    ((tg.safeAreaInset && tg.safeAreaInset.top) || 0);
+        const bottom = ((tg.contentSafeAreaInset && tg.contentSafeAreaInset.bottom) || 0) +
+                       ((tg.safeAreaInset && tg.safeAreaInset.bottom) || 0);
+        document.documentElement.style.setProperty('--tg-top', top + 'px');
+        document.documentElement.style.setProperty('--tg-bottom', bottom + 'px');
+      };
+      applyInsets();
+      if (tg.onEvent) {
+        tg.onEvent('viewportChanged', applyInsets);
+        tg.onEvent('fullscreenChanged', applyInsets);
+      }
     } catch (e) { /* ignore */ }
   })();
 
