@@ -132,20 +132,47 @@
     </svg>`;
   }
 
-  function carArt(modelId, cls = '') {
+  const illustrated = new Set(window.RAZBORKA_ART?.ids || []);
+  const thumbUrl = id => `assets/cars/thumbs/${id}.webp`;
+
+  function carArt(modelId, cls = '', eager = false) {
     const m = D.modelById(modelId);
     if (!m) return '';
     const full = `assets/cars/${m.id}.png`;
     const big = cls.includes('big') || cls.includes('hero');
-    const src = big ? full : `assets/cars/thumbs/${m.id}.webp`;
+    if (!illustrated.has(m.id)) return `<div class="car-art ${cls}">${carSVG(m)}</div>`;
+    const src = big ? full : thumbUrl(m.id);
     return `<div class="car-art ${cls}">
-      ${carSVG(m)}
-      <img class="car-photo" src="${src}" alt="" decoding="async"
-           ${big ? 'fetchpriority="high"' : 'loading="lazy"'}
-           onload="var b=this.parentNode.querySelector('.bp'); if(b) b.style.display='none';"
-           onerror="this.onerror=null;this.src='${full}';">
+      <span class="car-skeleton" aria-hidden="true"></span>
+      <template>${carSVG(m)}</template>
+      <img class="car-photo" src="${src}" alt="" decoding="async" data-full="${full}"
+           ${big || eager ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"'}>
     </div>`;
   }
+
+  function imageFailed(img) {
+    if (img.getAttribute('src') !== img.dataset.full) {
+      img.src = img.dataset.full;
+      return;
+    }
+    const frame = img.parentElement;
+    frame.replaceChildren(frame.querySelector('template').content.cloneNode(true));
+  }
+
+  document.addEventListener('error', e => {
+    if (e.target.matches?.('.car-photo')) imageFailed(e.target);
+  }, true);
+
+  document.addEventListener('load', async e => {
+    const img = e.target;
+    if (!img.matches?.('.car-photo')) return;
+    try {
+      await img.decode();
+      img.parentElement?.classList.add('decoded');
+    } catch {
+      if (img.isConnected) imageFailed(img);
+    }
+  }, true);
 
   const dots = (n) => '●'.repeat(n) + '<i>○</i>'.repeat(5 - n);
 
@@ -296,7 +323,7 @@
         <p class="hint left">Найдено ${filtered.length} из ${D.MODELS.length}</p>
 
         <div class="grid">
-          ${list.map(m => card(m, owned.has(m.id), available.has(m.id), hot.has(m.id))).join('')}
+          ${list.map((m, i) => card(m, owned.has(m.id), available.has(m.id), hot.has(m.id), i < 6)).join('')}
         </div>
 
         ${filtered.length > list.length ? `<button class="cta ghost" data-more="1">
@@ -308,11 +335,11 @@
   const chip = (id, label) =>
     `<button class="chip ${ui.filter === id ? 'on' : ''}" data-filter="${id}">${label}</button>`;
 
-  function card(m, isOwned, isAvailable, isHot) {
+  function card(m, isOwned, isAvailable, isHot, eager) {
     return `<button class="car-card tier-${m.tier}" data-model="${m.id}">
       ${isHot ? '<span class="card-hot">НЕДЕЛЯ</span>' : ''}
       ${isAvailable ? '' : '<span class="card-flag">ЖДЁМ ЛОТ</span>'}
-      ${carArt(m.id)}
+      ${carArt(m.id, '', eager)}
       <div class="car-info">
         <span class="tier">${TIER[m.tier].label}${isOwned ? ' · В ГАРАЖЕ' : ''}</span>
         <div class="car-name">${m.brand} ${m.name}</div>
@@ -450,7 +477,7 @@
 
   function deliveryCard(d) {
     return `<article class="delivery-card">
-      ${carArt(d.model.id, 'dl-art')}
+      ${carArt(d.model.id, 'dl-art', true)}
       <div class="dc-body">
         <div class="lot-top">
           <span class="badge sys">РАЗБОРКА</span>
@@ -897,7 +924,7 @@
       ${dream ? `<p class="hint left">Подборка по мечте: ${D.modelById(dream).brand} ${D.modelById(dream).name}</p>` : ''}
 
       <div class="lot-list">
-        ${lots.length ? lots.map(lotCard).join('') : `
+        ${lots.length ? lots.map((lot, i) => lotCard(lot, i < 6)).join('') : `
           <div class="empty-media">
             <img src="assets/ui/empty-auction.png" alt="" onerror="this.remove()">
             <b>Подходящих лотов нет</b>
@@ -906,13 +933,13 @@
       </div>`;
   }
 
-  function lotCard(l) {
+  function lotCard(l, eager) {
     const m = l.model;
     const partsCount = l.spec && l.spec.slots
       ? (l.spec.filled != null ? l.spec.filled : l.spec.slots.length)
       : 0;
     return `<button class="lot-card" data-lot="${l.id}">
-      ${carArt(m.id, 'lot-art')}
+      ${carArt(m.id, 'lot-art', eager)}
       <div class="lot-body">
         <div class="lot-top">
           <span class="badge ${l.isSystem ? 'sys' : 'user'}">${l.isSystem ? 'РАЗБОРКА' : 'ИГРОК'}</span>
@@ -1519,50 +1546,32 @@
   }, 1000);
 
   /* ── загрузка ─────────────────────────────────────── */
-  function startBoot() {
+  async function startBoot() {
     const boot = $('#boot');
     const bar = $('#bootBar');
     const pct = $('#bootPct');
-    if (!boot) { render(); save(); return; }
-
-    const urls = D.MODELS.map(m => `assets/cars/thumbs/${m.id}.webp`)
-      .concat([
-        'assets/ui/logo.png', 'assets/ui/coin.png',
-        'assets/bg/bg-catalog.png', 'assets/bg/bg-delivery.png',
-      ]);
-
-    let done = 0;
-    let finished = false;
-
-    const tick = () => {
-      const p = Math.round(done / urls.length * 100);
-      if (bar) bar.style.width = p + '%';
-      if (pct) pct.textContent = p + '%';
-    };
-
-    const finish = () => {
-      if (finished) return;
-      finished = true;
-      if (bar) bar.style.width = '100%';
-      if (pct) pct.textContent = '100%';
-      setTimeout(() => {
-        boot.classList.add('hide');
-        document.body.dataset.tab = ui.tab;
-        render();
-        save();
-      }, 220);
-    };
-
-    urls.forEach(u => {
+    document.body.dataset.tab = ui.tab;
+    render();
+    const first = [...document.querySelectorAll('#view .car-photo[loading="eager"]')];
+    const catalog = D.MODELS.slice(0, 24).filter(m => illustrated.has(m.id)).map(m => {
       const img = new Image();
-      const step = () => { done++; tick(); if (done >= urls.length) finish(); };
-      img.onload = step;
-      img.onerror = step;
-      img.src = u;
+      img.src = thumbUrl(m.id);
+      return img;
     });
-
-    tick();
-    setTimeout(finish, 9000);
+    const images = [...first, ...catalog];
+    let done = 0;
+    let timeout;
+    await Promise.race([
+      Promise.allSettled(images.map(img => img.decode().finally(() => {
+        const progress = Math.round(++done / images.length * 100);
+        if (bar) bar.style.width = progress + '%';
+        if (pct) pct.textContent = progress + '%';
+      }))),
+      new Promise(resolve => { timeout = setTimeout(resolve, 3500); }),
+    ]);
+    clearTimeout(timeout);
+    boot?.classList.add('hide');
+    save();
   }
 
   startBoot();

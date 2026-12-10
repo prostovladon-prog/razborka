@@ -220,6 +220,20 @@ body[data-tab="top"]     .phone::before { background-image: url("assets/bg/bg-to
   padding: 6px 8px 2px;
   z-index: 2;
   transform: scale(1.06);
+  opacity: 0;
+}
+.car-art.decoded .car-photo { opacity: 1; }
+.car-art.decoded .car-skeleton { display: none; }
+.car-skeleton {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, var(--panel) 30%, var(--panel2) 50%, var(--panel) 70%);
+  background-size: 220% 100%;
+  animation: car-loading 1.8s linear infinite;
+}
+@keyframes car-loading { to { background-position: -220% 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .car-skeleton { animation: none; }
 }
 .car-art.hero .car-photo,
 .car-art.big .car-photo { transform: none; }
