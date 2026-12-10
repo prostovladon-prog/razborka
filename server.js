@@ -187,6 +187,7 @@
 
       ensureUser('u1', 'Игрок');
       ensureUser('u2', 'Демо-игрок 2');
+      db.users.u2.isDemo = true;
 
       // системные лоты на старте
       [
@@ -1117,7 +1118,7 @@
     };
 
     api.leaderboard = function () {
-      return Object.values(db.users).map(u => ({
+      return Object.values(db.users).filter(u => !u.isDemo).map(u => ({
         id: u.id, name: u.name,
         built: u.stats.built, won: u.stats.won, trades: u.stats.trades,
         cars: Object.values(db.cars).filter(c => c.ownerId === u.id && c.status === 'built').length,

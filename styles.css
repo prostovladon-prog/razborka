@@ -741,7 +741,61 @@ body[data-tab="top"]     .phone::before { background-image: url("assets/bg/bg-to
   .sheet-body { padding-left: 16px; padding-right: 16px; }
 }
 
-/* ═══════════════ ВЕРТИКАЛЬНЫЙ СРЕЗ ═══════════════ */
+/* ── загрузка ───────────────────────────────────────── */
+#boot {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background:
+    radial-gradient(80% 50% at 50% 20%, rgba(242,193,78,.08), transparent 60%),
+    #0b0c0e;
+  transition: opacity .35s ease;
+}
+#boot.hide { opacity: 0; pointer-events: none; }
+
+.boot-logo img {
+  width: 88px;
+  height: 88px;
+  object-fit: contain;
+  filter: drop-shadow(0 12px 30px rgba(242,193,78,.25));
+}
+.boot-title {
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: .18em;
+  margin-top: 6px;
+}
+.boot-sub {
+  font-size: 10px;
+  letter-spacing: .22em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-top: -4px;
+}
+.boot-track {
+  width: 210px;
+  height: 6px;
+  margin-top: 18px;
+  border-radius: 99px;
+  background: #1c2027;
+  overflow: hidden;
+}
+.boot-track i {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #f7cd63, var(--acc));
+  transition: width .2s ease;
+}
+.boot-pct { font-size: 11px; color: var(--muted); }
+
+/* ── загрузка ───────────────────────────────────────── */
 
 /* привоз */
 .delivery-top {

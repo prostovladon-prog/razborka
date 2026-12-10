@@ -17,6 +17,7 @@
     try {
       tg.ready();
       tg.expand();
+      if (tg.requestFullscreen) { try { tg.requestFullscreen(); } catch (e) {} }
       if (tg.disableVerticalSwipes) tg.disableVerticalSwipes();
       if (tg.setHeaderColor) tg.setHeaderColor('#0b0c0e');
       if (tg.setBackgroundColor) tg.setBackgroundColor('#0b0c0e');
@@ -31,7 +32,10 @@
         document.documentElement.style.setProperty('--tg-bottom', bottom + 'px');
       };
       applyInsets();
-      if (tg.onEvent) tg.onEvent('viewportChanged', applyInsets);
+      if (tg.onEvent) {
+        tg.onEvent('viewportChanged', applyInsets);
+        tg.onEvent('fullscreenChanged', applyInsets);
+      }
     } catch (e) { /* ignore */ }
   })();
 
@@ -176,8 +180,6 @@
     b.hidden = n === 0;
     b.textContent = n > 9 ? '9+' : String(n);
     $('#money').title = s.reserved ? `Зарезервировано: ${fmt(s.reserved)} ₽` : '';
-    const df = $('#demoFab');
-    if (df) df.textContent = `ДЕМО-ПАНЕЛЬ · ${me === 'u1' ? 'Игрок 1' : 'Демо-игрок 2'}`;
   }
 
   /* ── роутинг ──────────────────────────────────────── */
@@ -1140,64 +1142,14 @@
   }
 
   function openExchangeBuilder() {
-    const s = snap();
-    const partner = 'u2';
-    const ps = S.snapshot(partner);
-    const give = { cars: new Set(), parts: new Set(), money: 0 };
-    const want = { cars: new Set(), parts: new Set(), money: 0 };
-
-    const box = (side, arrCars, arrParts, label) => `
-      <div class="ex-side">
-        <div class="ex-title">${label}</div>
-        ${arrCars.map(c => `<label class="pick">
-          <input type="checkbox" data-side="${side}" data-kind="car" value="${c.id}">
-          <span>${c.model.brand} ${c.model.name} <i>${c.filled}/${c.total} · ${fmt(c.value)} ₽</i></span>
-        </label>`).join('') || '<p class="muted">Нет машин</p>'}
-        ${arrParts.map(p => `<label class="pick">
-          <input type="checkbox" data-side="${side}" data-kind="part" value="${p.id}">
-          <span>${p.name} <i>${fmt(p.value)} ₽</i></span>
-        </label>`).join('') || '<p class="muted">Нет деталей</p>'}
-        <label class="money-line">Деньги
-          <input type="number" data-money="${side}" value="0" min="0" step="1000">
-        </label>
-      </div>`;
-
     sheet(`
       <div class="sheet-head">
-        <span class="tier">НОВЫЙ ОБМЕН</span>
-        <h2>С демо-игроком 2</h2>
-        <p class="year">Отметь предметы с двух сторон. Любое изменение состава — новая версия сделки.</p>
+        <span class="tier">ОБМЕН</span>
+        <h2>Прямой обмен</h2>
+        <p class="year">Обмен идёт между игроками через сервер. Сейчас доступны рынок, лоты и продажа деталей.</p>
       </div>
-      ${box('give', s.cars.filter(c => c.status === 'garage'), s.parts.filter(p => p.status === 'inventory'), 'Отдаю')}
-      ${box('want', ps.cars.filter(c => c.status === 'garage'), ps.parts.filter(p => p.status === 'inventory'), 'Получаю')}
-      <button class="cta" id="sendOffer">Отправить предложение</button>
-      <p class="fine">Вторая сторона увидит точные экземпляры и состояние. Принятие — одной транзакцией.</p>
+      <button class="cta" data-close="1">Понятно</button>
     `);
-
-    const body = $('#sheetBody');
-    body.onchange = (e) => {
-      const t = e.target;
-      if (t.dataset.money) {
-        const m = Math.max(0, Math.round(Number(t.value) || 0));
-        if (t.dataset.money === 'give') give.money = m; else want.money = m;
-        return;
-      }
-      const kind = t.dataset.kind, side = t.dataset.side;
-      const set = (side === 'give' ? give : want)[kind === 'car' ? 'cars' : 'parts'];
-      if (t.checked) set.add(t.value); else set.delete(t.value);
-    };
-
-    $('#sendOffer').onclick = () => {
-      try {
-        S.createExchange({
-          fromId: me, toId: partner,
-          give: { cars: [...give.cars], parts: [...give.parts], money: give.money },
-          want: { cars: [...want.cars], parts: [...want.parts], money: want.money },
-          key: `ex:${me}:${Date.now()}`,
-        });
-        save(); closeSheet(); render(); toast('Предложение отправлено');
-      } catch (e) { errToast(e); }
-    };
   }
 
   /* ── топ ──────────────────────────────────────────── */
@@ -1264,45 +1216,7 @@
     watch: 'Желаемое', listed: 'Продажи',
   }[t] || 'События');
 
-  /* ── демо-панель ──────────────────────────────────── */
-  function openDemo() {
-    const s = snap();
-    const met = S.metrics();
-    sheet(`
-      <div class="sheet-head"><span class="tier">ДЕМО</span><h2>Управление срезом</h2>
-      <p class="year">Второй игрок — демонстрационный аккаунт, не скрытый NPC.</p></div>
-
-      <div class="demo-block">
-        <span class="lbl">Кто играет</span>
-        <div class="row2">
-          <button class="cta ${me === 'u1' ? '' : 'ghost'}" data-as="u1">Игрок 1</button>
-          <button class="cta ${me === 'u2' ? '' : 'ghost'}" data-as="u2">Демо-игрок 2</button>
-        </div>
-      </div>
-
-      <div class="demo-block">
-        <span class="lbl">Время торгов</span>
-        <div class="row2">
-          <button class="cta ghost" data-tick="60">+1 мин</button>
-          <button class="cta ghost" data-tick="1200">Закрыть всё</button>
-        </div>
-      </div>
-
-      <div class="metrics">
-        <div><b>${fmt(met.balance)}</b><span>валюты</span></div>
-        <div><b>${fmt(met.reserved)}</b><span>в резерве</span></div>
-        <div><b>${met.openLots}</b><span>лотов</span></div>
-        <div><b>${met.carsBuilt}</b><span>собрано</span></div>
-        <div><b>${met.deliveries}</b><span>битков</span></div>
-        <div><b>${met.referrals}</b><span>в бригадах</span></div>
-      </div>
-
-      <button class="cta ghost" data-devinvite="1">Симулировать друга</button>
-      <button class="cta ghost" data-reset="1">Сбросить игру</button>
-    `);
-  }
-
-  /* ── подтверждение ────────────────────────────────── */
+    /* ── подтверждение ────────────────────────────────── */
   function openConfirm(title, text, okLabel, onOk) {
     sheet(`
       <div class="sheet-head"><h2>${title}</h2><p class="year">${text}</p></div>
@@ -1560,7 +1474,6 @@
   });
 
   $('#bell').onclick = openNotifications;
-  $('#demoFab').onclick = openDemo;
 
   document.addEventListener('input', (e) => {
     if (e.target.id !== 'search') return;
@@ -1601,8 +1514,52 @@
     }
   }, 1000);
 
-  /* ── старт ────────────────────────────────────────── */
-  document.body.dataset.tab = ui.tab;
-  render();
-  save();
+  /* ── загрузка ─────────────────────────────────────── */
+  function startBoot() {
+    const boot = $('#boot');
+    const bar = $('#bootBar');
+    const pct = $('#bootPct');
+    if (!boot) { render(); save(); return; }
+
+    const urls = D.MODELS.map(m => `assets/cars/thumbs/${m.id}.webp`)
+      .concat([
+        'assets/ui/logo.png', 'assets/ui/coin.png',
+        'assets/bg/bg-catalog.png', 'assets/bg/bg-delivery.png',
+      ]);
+
+    let done = 0;
+    let finished = false;
+
+    const tick = () => {
+      const p = Math.round(done / urls.length * 100);
+      if (bar) bar.style.width = p + '%';
+      if (pct) pct.textContent = p + '%';
+    };
+
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      if (bar) bar.style.width = '100%';
+      if (pct) pct.textContent = '100%';
+      setTimeout(() => {
+        boot.classList.add('hide');
+        document.body.dataset.tab = ui.tab;
+        render();
+        save();
+      }, 220);
+    };
+
+    urls.forEach(u => {
+      const img = new Image();
+      const step = () => { done++; tick(); if (done >= urls.length) finish(); };
+      img.onload = step;
+      img.onerror = step;
+      img.src = u;
+    });
+
+    tick();
+    setTimeout(finish, 9000);
+  }
+
+  startBoot();
 })();
