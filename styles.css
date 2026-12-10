@@ -776,6 +776,50 @@ body[data-tab="top"]     .phone::before { background-image: url("assets/bg/bg-to
 }
 #boot.hide { opacity: 0; pointer-events: none; }
 
+.garage-dialog {
+  width: min(420px, calc(100% - 32px));
+  color: var(--txt);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  padding: 20px;
+}
+.garage-dialog::backdrop { background: rgb(0 0 0 / 75%); }
+.garage-dialog input {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--txt);
+  font: inherit;
+}
+.garage-dialog [role="alert"] { color: var(--acc2); }
+.tutorial { position: fixed; inset: 0; z-index: 50; pointer-events: none; }
+.tutorial-spot {
+  position: absolute;
+  border: 2px solid var(--acc);
+  border-radius: 12px;
+  box-shadow: 0 0 0 150vmax rgb(0 0 0 / 55%);
+}
+.tutorial-panel {
+  position: absolute;
+  bottom: calc(var(--nav) + var(--safe-bottom, 0px) + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(440px, calc(100% - 24px));
+  max-height: 65dvh;
+  overflow: auto;
+  pointer-events: auto;
+  padding: 16px;
+  border-radius: var(--r);
+  background: var(--panel);
+  box-shadow: 0 8px 32px #0009;
+}
+.tutorial-panel p { margin: 6px 0; }
+
 .boot-logo img {
   width: 88px;
   height: 88px;

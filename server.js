@@ -1297,6 +1297,29 @@
       ensureUser(id, name || id);
       return api.snapshot(id);
     };
+    api.setNickname = function (id, input) {
+      const u = user(id);
+      if (!u) fail('user', 'Нет игрока');
+      const name = typeof input === 'string' ? input.normalize('NFC') : '';
+      if (!/^[\p{L}\p{Nd}_-]{2,16}$/u.test(name)) {
+        fail('nickname', 'Нужно от 2 до 16 символов: буквы, цифры, _ или -');
+      }
+      const lower = name.toLowerCase();
+      if (/(хуй|ху[еяёи]|пизд|бля|[её]бат|fuck|shit)/iu.test(lower.replace(/[_-]/g, ''))) {
+        fail('nickname', 'Выбери ник без грубых слов');
+      }
+      if (u.nicknameSet && u.name === name) return api.snapshot(id);
+      if (u.nicknameChanges) fail('nickname', 'Ник уже менялся');
+      if (Object.values(db.users).some(person => person.id !== id && !person.isDemo &&
+          person.name.toLowerCase() === lower)) fail('nickname', 'Этот ник занят. Попробуй другой');
+      if (u.nicknameSet) u.nicknameChanges = 1;
+      u.name = name;
+      u.nicknameSet = true;
+      return api.snapshot(id);
+    };
+    api.finishTutorial = function (id) {
+      user(id).tutorialDone = true;
+    };
     api.carView = carView;
     api.offerView = offerView;
     api.lotView = lotView;

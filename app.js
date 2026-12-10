@@ -67,7 +67,7 @@
       if (raw) {
         const st = JSON.parse(raw);
         if (st.db) S.importState(st);
-        if (st.me && S.user(st.me)) me = st.me;
+        if (st.me && S.user(st.me) && !S.user(st.me).isDemo) me = st.me;
       }
     } catch (e) { /* ignore */ }
     if (!S.user(me)) S.seed();
@@ -79,6 +79,10 @@
   };
 
   const snap = () => S.snapshot(me);
+  const play = async (method, value) => S[method](me, value);
+  const escapeText = value => String(value).replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[c]);
 
   /* ── утилиты ──────────────────────────────────────── */
   function timeLeft(ts) {
@@ -728,7 +732,7 @@
             ${s.invite.next ? `веха ${s.invite.next}: ещё ${s.invite.next - s.invite.count}` : 'все вехи взяты'}
           </p>
           ${s.invite.friends.length ? `<div class="ref-friends">
-            ${s.invite.friends.map(f => `<span class="pill">${f.name}</span>`).join('')}
+            ${s.invite.friends.map(f => `<span class="pill">${escapeText(f.name)}</span>`).join('')}
           </div>` : ''}
         </div>
 
@@ -1194,7 +1198,7 @@
         <div class="lead-list">
           ${rows.map((r, i) => `<div class="lead-row ${r.id === me ? 'me' : ''}">
             <span class="place">${i + 1}</span>
-            <div class="slot-txt"><b>${r.name}${r.id === me ? ' · вы' : ''}</b>
+            <div class="slot-txt"><b>${escapeText(r.name)}${r.id === me ? ' · вы' : ''}</b>
             <small>собрано ${r.built} · выиграно ${r.won} · обменов ${r.trades}</small></div>
             <span class="lead-score">${r.built * 10 + r.won * 5 + r.trades * 3}</span>
           </div>`).join('')}
@@ -1371,15 +1375,6 @@
       return;
     }
 
-    const devInv = t.closest('[data-devinvite]');
-    if (devInv) {
-      try {
-        const r = S.devInvite({ userId: me, key: `dev:${me}:${Date.now()}` });
-        save(); closeSheet(); render(); toast(`В бригаде ${r.count}`);
-      } catch (e) { errToast(e); }
-      return;
-    }
-
     const oc = t.closest('[data-open-car]');
     if (oc) { openCar(oc.dataset.openCar); return; }
 
@@ -1481,18 +1476,6 @@
     const as = t.closest('[data-as]');
     if (as) { me = as.dataset.as; save(); closeSheet(); go(ui.tab); toast('Игрок переключён'); return; }
 
-    const tick = t.closest('[data-tick]');
-    if (tick) {
-      S.advance(Number(tick.dataset.tick) * 1000);
-      const closed = S.closeDueLots();
-      save(); closeSheet(); render();
-      toast(closed.length ? `Завершено лотов: ${closed.length}` : 'Время сдвинуто');
-      return;
-    }
-
-    const reset = t.closest('[data-reset]');
-    if (reset) { S.reset(); me = 'u1'; save(); closeSheet(); ui.activeCar = null; go('catalog'); toast('Игра сброшена'); return; }
-
     const closeBtn = t.closest('[data-close]');
     if (closeBtn) { closeSheet(); return; }
 
@@ -1505,6 +1488,87 @@
   });
 
   $('#bell').onclick = openNotifications;
+  const nicknameDialog = $('#nicknameDialog');
+  let changingNickname = false;
+  function askNickname(change = false) {
+    changingNickname = change;
+    $('#nicknameTitle').textContent = change ? 'Сменить ник?' : 'Как тебя звать?';
+    $('#nicknameInput').value = change ? snap().name : '';
+    $('#nicknameError').textContent = change ? 'После первого выбора ник можно сменить один раз.' : '';
+    $('#cancelNickname').hidden = !change;
+    nicknameDialog.showModal();
+  }
+  nicknameDialog.addEventListener('cancel', e => { if (!changingNickname) e.preventDefault(); });
+  $('#cancelNickname').onclick = () => nicknameDialog.close();
+  $('#nicknameForm').onsubmit = async e => {
+    e.preventDefault();
+    try {
+      await play('setNickname', $('#nicknameInput').value);
+      nicknameDialog.close();
+      save();
+      render();
+      if (!changingNickname && !S.user(me).tutorialDone) showTutorial(0);
+    } catch (error) {
+      $('#nicknameError').textContent = error.message;
+    }
+  };
+  $('#profileBtn').onclick = () => {
+    sheet(`<div class="sheet-head"><span class="tier">ПРОФИЛЬ</span>
+      <h2>${escapeText(snap().name)}</h2></div>
+      <button id="renameProfile" class="cta ghost" ${S.user(me).nicknameChanges ? 'disabled' : ''}>Сменить ник</button>
+      <button id="replayTutorial" class="cta">Пройти обучение</button>
+      <button class="cta ghost" data-close="1">Закрыть</button>`);
+    $('#renameProfile').onclick = () => { closeSheet(); askNickname(true); };
+    $('#replayTutorial').onclick = () => { closeSheet(); showTutorial(0); };
+  };
+
+  const tutorialSteps = [
+    ['Ты держишь разборку', 'Покупай доноров, восстанавливай машины и продавай детали. Начнём с твоей первой цели.'],
+    ['Выбери мечту', 'Открой карточку машины и добавь её в список желаемого. Стартовый заказ даст первый проект.', 'catalog', '.car-card'],
+    ['Проверь биток', 'В «Привозе» открой лот и нажми «Осмотреть», чтобы узнать, какие детали в нём остались.', 'delivery', '.delivery-list'],
+    ['Разбери донора', 'Выбери разбор. Нажимай, когда указатель попадает в выделенную зону, и забирай детали.', 'delivery', '.delivery-list'],
+    ['Поставь деталь', 'В «Проекте» выбери свободный слот и найди в инвентаре совместимый узел.', 'project', '.project'],
+    ['Заработай на рынке', 'На рынке ищи недостающие детали, а лишнее выставляй на продажу из гаража.', 'market', '.market'],
+    ['Собери бригаду', 'В гараже открой «Бригаду» и отправь другу ссылку. Награды откроются после его первой сборки.', 'garage', '.ref-card'],
+    ['Дальше сам', 'Цель, донор, детали, сборка. Обучение можно повторить из профиля.'],
+  ];
+  let tutorialStep = 0;
+  function positionTutorial() {
+    if ($('#tutorial').hidden) return;
+    const target = document.querySelector(tutorialSteps[tutorialStep][3] || '.tab.active');
+    const rect = target?.getBoundingClientRect();
+    const spot = $('#tutorialSpot');
+    spot.hidden = !rect || rect.bottom <= 0 || rect.top >= innerHeight;
+    if (!spot.hidden) {
+      spot.style.left = Math.max(0, rect.left - 3) + 'px';
+      spot.style.top = Math.max(0, rect.top - 3) + 'px';
+      spot.style.width = Math.min(innerWidth, rect.width + 6) + 'px';
+      spot.style.height = Math.min(180, rect.height + 6, innerHeight - Math.max(0, rect.top)) + 'px';
+    }
+  }
+  function showTutorial(index) {
+    tutorialStep = index;
+    const [title, description, tab, selector] = tutorialSteps[index];
+    if (tab) go(tab);
+    $('#tutorial').hidden = false;
+    $('#tutorialTitle').textContent = title;
+    $('#tutorialText').textContent = description;
+    $('#tutorialProgress').textContent = `${index + 1} / ${tutorialSteps.length}`;
+    $('#tutorialNext').textContent = index === tutorialSteps.length - 1 ? 'В гараж' : 'Дальше';
+    if (selector) document.querySelector(selector)?.scrollIntoView({ block: 'start' });
+    positionTutorial();
+  }
+  async function finishTutorial() {
+    $('#tutorial').hidden = true;
+    try { await play('finishTutorial'); save(); } catch (error) { errToast(error); }
+  }
+  $('#tutorialNext').onclick = () => {
+    if (tutorialStep + 1 < tutorialSteps.length) showTutorial(tutorialStep + 1);
+    else { finishTutorial(); go('garage'); }
+  };
+  $('#tutorialSkip').onclick = finishTutorial;
+  window.addEventListener('resize', positionTutorial);
+  window.addEventListener('scroll', positionTutorial, { passive: true });
 
   document.addEventListener('input', (e) => {
     if (e.target.id !== 'search') return;
@@ -1572,6 +1636,8 @@
     clearTimeout(timeout);
     boot?.classList.add('hide');
     save();
+    if (!S.user(me).nicknameSet) askNickname();
+    else if (!S.user(me).tutorialDone) showTutorial(0);
   }
 
   startBoot();
