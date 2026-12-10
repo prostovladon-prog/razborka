@@ -148,6 +148,12 @@ const routes = {
     const uid = userId(req) || undefined;
     return json(res, 200, { lots: game.lots({ viewerId: uid }), rotation: game.rotation() });
   },
+  'GET /api/health': async (req, res) => json(res, 200, {
+    ok: true,
+    models: D.MODELS.length,
+    uptime: Math.round(process.uptime()),
+    pid: process.pid,
+  }),
 };
 
 function serveStatic(req, res) {

@@ -1,61 +1,83 @@
-# Деплой
+# Деплой рядом с другими играми
 
-## 1. Сервер (Ubuntu, 1 vCPU / 1 ГБ достаточно для старта)
+Задача: поставить «Разборку» на сервер, где уже работают другие проекты, ничего не сломав.
+
+## Принцип изоляции
+
+| Что | Разборка | Почему безопасно |
+|---|---|---|
+| Папка | `/opt/razborka` | своя, ничего не перезаписывает |
+| Порт | `8091` (проверяется) | не совпадает с 80/3000/8080 других игр |
+| Сервис | `razborka.service` | отдельный systemd-юнит |
+| Env | `/etc/razborka.env` | свои переменные |
+| Nginx | отдельный файл `razborka.conf` | другие сайты не редактируются |
+| Домен | поддомен `razborka.домен.ру` | отдельный server block |
+| Данные | `server/db.json` | своя база |
+
+Единственное общее — nginx и системные пакеты. Nginx перезагружается (`reload`), а не перезапускается, и только после `nginx -t`.
+
+## Шаг 0. Посмотреть, что уже занято
 
 ```bash
-sudo apt update && sudo apt install -y git nginx nodejs npm
-sudo git clone <repo-url> /opt/razborka
-cd /opt/razborka
-
-# токен бота
-sudo tee /etc/razborka.env >/dev/null <<'EOF'
-BOT_TOKEN=123456:ABC-DEF
-PORT=8080
-EOF
-
-sudo cp deploy/razborka.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now razborka
-
-sudo cp deploy/nginx.conf /etc/nginx/sites-available/razborka
-sudo ln -sf /etc/nginx/sites-available/razborka /etc/nginx/sites-enabled/razborka
-sudo nginx -t && sudo systemctl reload nginx
+scp deploy/inspect.sh root@сервер:/tmp/
+ssh root@сервер 'bash /tmp/inspect.sh'
 ```
 
-HTTPS: `sudo certbot --nginx -d razborka.example.com`.
+Скрипт только читает: порты, сервисы, сайты nginx, docker, pm2.
 
-В Telegram BotFather:
+## Шаг 1. DNS
+
+Добавить A-запись:
+
 ```
-/setmenugroup
-/setdomain → https://razborka.example.com
+razborka.твойдомен.ру  ->  IP сервера
 ```
 
-## 2. Обновление
+Без поддомена путь `/razborka/` делать не стоит: у игры абсолютные пути к `/assets/...`, они сломаются.
 
-Один раз дать права на скрипт:
+## Шаг 2. Установка
+
+```bash
+sudo DOMAIN=razborka.твойдомен.ру BOT_TOKEN=123456:ABC ./deploy/install.sh
+```
+
+Скрипт сам:
+1. проверит, что папки/сервиса/конфига/порта ещё нет;
+2. склонирует репозиторий;
+3. создаст env и права;
+4. поднимет `razborka.service` и проверит `/api/health`;
+5. добавит nginx-конфиг, проверит `nginx -t`, сделает `reload`.
+
+Если `nginx -t` не прошёл — конфиг удаляется, остальные сайты не тронуты.
+
+## Шаг 3. HTTPS и Telegram
+
+```bash
+sudo apt install -y certbot python3-certbot-nginx
+sudo certbot --nginx -d razborka.твойдомен.ру
+```
+
+BotFather: `/setdomain` → `https://razborka.твойдомен.ру`.
+
+## Обновления
 
 ```bash
 chmod +x /opt/razborka/deploy/update.sh
-```
-
-Дальше любое обновление:
-
-```bash
 cd /opt/razborka && ./deploy/update.sh
 ```
 
-Скрипт: `git pull` → `gen-art` → тесты → рестарт. Если тесты упали — откат не делается, сервис не перезапускается.
+`git pull` → `gen-art` → тесты → `systemctl restart razborka`. Если тесты упали — не перезапускает.
 
-## 3. Docker (альтернатива)
+## Откат
 
 ```bash
-docker compose up -d --build
+sudo ./deploy/rollback.sh
 ```
 
-Данные лежат в `server/db.json`, подключены томом.
+Удаляет только сервис и nginx-конфиг «Разборки».
 
-## 4. Что обновляется само
+## Если порт 8091 занят
 
-- Изменения в `app.js`, `styles.css`, `index.html` — сразу после рестарта.
-- Новые PNG в `assets/cars/` — после `npm run art` (это делает `update.sh`).
-- `data.js`, `cars*.js`, `premium30.js` — модели и цены.
+```bash
+sudo PORT=8097 DOMAIN=... BOT_TOKEN=... ./deploy/install.sh
+```
