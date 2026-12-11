@@ -36,8 +36,10 @@ if (fs.existsSync(DB_FILE)) {
   game.seed();
 }
 
+let marketRevision = Date.now();
 let saveTimer = null;
 function scheduleSave() {
+  marketRevision++;
   if (saveTimer) return;
   saveTimer = setTimeout(() => {
     saveTimer = null;
@@ -110,6 +112,7 @@ const actions = new Set([
 
 function playerView(id) {
   return {
+    marketRevision,
     player: game.snapshot(id),
     lots: game.lots({ viewerId: id }),
     parts: game.partListings(),
@@ -155,6 +158,12 @@ const routes = {
       return json(res, 200, { view: playerView(id), inviteError });
     }
     if (!game.user(id)) return json(res, 409, { error: 'Начни новую игровую сессию' });
+    if (action === 'market') {
+      if (value?.revision === marketRevision) return json(res, 200, { unchanged: true });
+      const lot = typeof value?.id === 'string' && Object.hasOwn(game.db.lots, value.id) ? game.db.lots[value.id] : null;
+      return json(res, 200, { marketRevision, now: game.now(), lot: lot ? game.lotView(lot, id) : null,
+        lots: lot ? undefined : game.lots({viewerId:id}), parts: lot ? undefined : game.partListings() });
+    }
     if (action === 'state') return json(res, 200, { view: playerView(id) });
     let result;
     if (action === 'setNickname') result = game.setNickname(id, value);
@@ -283,6 +292,17 @@ function serveStatic(req, res) {
   });
 }
 
+function updateMarket() {
+  game.advance(Math.max(0, Date.now() - game.now()));
+  const closed = game.closeDueLots();
+  const event = game.refreshEvent();
+  if (closed.length || event) {
+    game.refreshSystemLots(4);
+    scheduleSave();
+  }
+}
+setInterval(updateMarket, 5000).unref();
+
 const srv = http.createServer(async (req, res) => {
   const url = req.url.split('?')[0];
 
@@ -291,9 +311,8 @@ const srv = http.createServer(async (req, res) => {
     const handler = routes[key];
     if (!handler) return json(res, 404, { error: 'no route' });
     try {
-      game.advance(Math.max(0, Date.now() - game.now()));
-      if (game.closeDueLots().length) scheduleSave();
       const body = req.method === 'POST' ? await readBody(req) : {};
+      updateMarket();
       return await handler(req, res, body);
     } catch (e) {
       return json(res, 400, { error: e.message, code: e.code || 'error' });

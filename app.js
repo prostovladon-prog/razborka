@@ -109,6 +109,7 @@
       throw new Error(reasons[data.code] || 'Не удалось подтвердить вход через Telegram');
     }
     if (!response.ok) throw new Error(data.error || 'Сервер временно недоступен');
+    if (action === 'market') return data;
     remote = data.view;
     remoteClock = Date.now();
     me = remote.player.userId;
@@ -168,14 +169,43 @@
   const illustrated = new Set(window.RAZBORKA_ART?.ids || []);
   const thumbUrl = id => `assets/cars/thumbs/${id}.webp`;
 
+  const rarityNames = ['Обычная','Необычная','Редкая','Эпическая','Легендарная','Эксклюзивная','Коллекционная'];
+  function rarityLevel(m) {
+    return ['bmw_m1','lambo_countach','p911','ferrari_308'].includes(m.id) ? 6 :
+      [220000,750000,2500000,6000000,25000000].filter(price => m.value >= price).length;
+  }
+  function rarity(m) {
+    const level = rarityLevel(m);
+    return `<span class="rarity r${level}">${rarityNames[level]}</span>`;
+  }
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  function updateLight() {
+    const h = new Date().getHours();
+    document.body.dataset.light = h < 6 || h >= 21 ? 'night' : h < 8 || h >= 18 ? 'dusk' : 'day';
+  }
+  updateLight();
+  setInterval(updateLight, 60000);
+  document.addEventListener('visibilitychange', updateLight);
+  function workshop(cars) {
+    const car = cars.find(c => c.status === 'built') || cars.find(c => c.status === 'garage');
+    const engine = car?.status === 'built' && !/^(tesla_|plaid|taycan|nissan_leaf|kia_ev6)/.test(car.modelId);
+    return `<div class="workshop" aria-hidden="true">
+      <div class="gate"><i></i></div><div class="lamp"></div>
+      ${car ? carArt(car.modelId, 'display-car') : ''}
+      ${engine ? '<i class="exhaust"></i>' : ''}
+      ${Array.from({length:10}, (_,i)=>`<i class="dust" style="left:${(i*37+7)%100}%;top:${(i*23+17)%94}%;animation-delay:-${i*1.7}s"></i>`).join('')}
+    </div>`;
+  }
+
   function carArt(modelId, cls = '', eager = false) {
     const model = D.modelById(modelId);
     if (!model || !illustrated.has(model.id)) return '';
-    const detail = cls === 'big' || cls === 'hero';
+    const detail = cls === 'big' || cls === 'hero' || cls === 'display-car';
     return `<div class="car-art ${cls}">
       <img class="car-photo" src="${thumbUrl(model.id)}" alt="" decoding="async"
            data-full="assets/cars/${model.id}.png"
            ${eager || detail ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"'}>
+      ${detail ? `<i aria-hidden="true" class="paint-light" style="--cutout:url('${thumbUrl(model.id)}')"></i>` : ''}
     </div>`;
   }
 
@@ -189,12 +219,15 @@
   const dots = (n) => '●'.repeat(n) + '<i>○</i>'.repeat(5 - n);
 
   /* ── шит и тост ───────────────────────────────────── */
+  let liveLot = null;
   function sheet(html) {
+    liveLot = null;
     $('#sheetBody').innerHTML = html;
     $('#sheet').classList.add('open');
     $('#sheet').setAttribute('aria-hidden', 'false');
   }
   function closeSheet() {
+    liveLot = null;
     if (typeof stopStripAnim === 'function') stopStripAnim();
     $('#sheet').classList.remove('open');
     $('#sheet').setAttribute('aria-hidden', 'true');
@@ -215,9 +248,64 @@
   }
 
   /* ── шапка ────────────────────────────────────────── */
+  let lastBalance, countFrame;
+  function showBalance(amount) {
+    const label = $('#money'), previous = lastBalance;
+    if (previous === amount) return;
+    lastBalance = amount;
+    cancelAnimationFrame(countFrame);
+    if (!(amount > previous) || reduced.matches || document.hidden) {
+      label.textContent = fmt(amount);
+      return;
+    }
+    const start = performance.now();
+    const step = t => {
+      const k = Math.min(1, Math.max(0,(t-start)/680));
+      label.textContent = fmt(amount - (amount-previous)*(1-k)**3);
+      if (k < 1) countFrame = requestAnimationFrame(step);
+    };
+    countFrame = requestAnimationFrame(step);
+    label.animate([{color:'#81f5af',textShadow:'0 0 10px #62df98'}, {color:'inherit'}],950);
+  }
+  function reward(button, value) {
+    if (!value || reduced.matches || document.hidden) return;
+    const r = button.getBoundingClientRect();
+    const node = document.createElement('div');
+    node.className = 'cash-float';
+    node.textContent = '+' + fmt(value) + ' ₽';
+    document.body.append(node);
+    const x = Math.max(8,Math.min(innerWidth-node.offsetWidth-8,r.left+(r.width-node.offsetWidth)/2));
+    node.style.left = x+'px';
+    node.style.top = Math.max(95,r.top-22)+'px';
+    node.animate([{opacity:0,transform:'translateY(8px)'},{opacity:1,offset:.2},{opacity:1,offset:.72},{opacity:0,transform:'translateY(-60px)'}],1200).onfinish=()=>node.remove();
+  }
+  function toolsAt(target, strong) {
+    if (feedback.sound && audio?.state === 'running') {
+      const noise = audio.createBuffer(1,Math.floor(audio.sampleRate*.23),audio.sampleRate);
+      const samples = noise.getChannelData(0);
+      for (let i=0;i<samples.length;i++) {
+        const t=i/audio.sampleRate;
+        samples[i]=(Math.random()-.5)*.32*(Math.exp(-42*t)+(strong && t>.08 ? .6*Math.exp(-38*(t-.08)):0));
+      }
+      const src=audio.createBufferSource(), metal=audio.createBiquadFilter();
+      metal.type='bandpass'; metal.frequency.value=strong ? 2300 : 1250;
+      src.buffer=noise; src.connect(metal); metal.connect(audio.destination); src.start();
+    }
+    if (!strong || reduced.matches || !target) return;
+    const rect=target.getBoundingClientRect();
+    for (let i=0;i<13;i++) {
+      const el=document.createElement('i');
+      el.className='spark';
+      el.style.left=(rect.left+rect.width*.45)+'px';
+      el.style.top=(rect.top+rect.height*.6)+'px';
+      document.body.append(el);
+      const x=Math.random()*140-70, y=20+Math.random()*55;
+      el.animate([{transform:'translate(0,0)'},{transform:`translate(${x*.5}px,-${y}px)`,offset:.42},{transform:`translate(${x}px,25px)`,opacity:0}],400+Math.random()*350).onfinish=()=>el.remove();
+    }
+  }
   function refreshHeader() {
     const s = snap();
-    $('#money').textContent = fmt(s.balance);
+    showBalance(s.balance);
     const n = s.notifications.filter(x => !x.read).length;
     const b = $('#bellCount');
     b.hidden = n === 0;
@@ -271,6 +359,7 @@
       eraOk(m) &&
       (ui.body === 'all' || m.body === ui.body) &&
       (ui.market === 'all' || (m.markets || []).includes(ui.market) || (m.markets || []).includes('global')) &&
+      (!ui.rarity || rarityNames[rarityLevel(m)] === ui.rarity) &&
       (!ui.priceMax || m.value <= ui.priceMax) &&
       (!ui.onlyAvailable || available.has(m.id)) &&
       (!ui.hotOnly || hot.has(m.id)));
@@ -319,6 +408,10 @@
             <option value="us" ${ui.market === 'us' ? 'selected' : ''}>США</option>
             <option value="jp" ${ui.market === 'jp' ? 'selected' : ''}>Япония</option>
           </select>
+          <select class="select" id="fRarity" aria-label="Редкость">
+            <option value="">Любая редкость</option>
+            ${rarityNames.map(n => `<option ${ui.rarity === n ? 'selected' : ''}>${n}</option>`).join('')}
+          </select>
           <select class="select" id="fPrice">
             <option value="0">Любая цена</option>
             <option value="300000" ${ui.priceMax === 300000 ? 'selected' : ''}>до 300 тыс.</option>
@@ -356,7 +449,7 @@
         <span class="tier">${TIER[m.tier].label}${isOwned ? ' · В ГАРАЖЕ' : ''}</span>
         <div class="car-name">${m.brand} ${m.name}</div>
         <div class="car-meta">${m.slots.length} деталей · ${(m.years || [m.year])[0]}${(m.years && m.years[1] !== m.years[0]) ? '–' + m.years[1] : ''}</div>
-        <div class="diff">${dots(m.diff)}</div>
+        ${rarity(m)} <div class="diff">${dots(m.diff)}</div>
       </div>
     </button>`;
   }
@@ -372,7 +465,7 @@
     sheet(`
       ${carArt(id, 'big')}
       <div class="sheet-head">
-        <span class="tier">${TIER[m.tier].label}</span>
+        <span class="tier">${TIER[m.tier].label}</span> ${rarity(m)}
         <h2>${m.brand} ${m.name}</h2>
         <p class="year">${m.generation !== 'base' ? `Поколение ${m.generation} · ` : ''}${years[0]}–${years[1]} · ${D.PLATFORM_NAME[m.platform] || m.platform}</p>
       </div>
@@ -517,7 +610,7 @@
       ${carArt(d.model.id, 'dl-art', true)}
       <div class="dc-body">
         <div class="lot-top">
-          <span class="badge sys">РАЗБОРКА</span>
+          ${rarity(d.model)}
           <span class="lot-time">состояние ${d.condition}%</span>
         </div>
         <div class="lot-name">${d.model.brand} ${d.model.name}</div>
@@ -587,6 +680,7 @@
       round++;
       stopStripAnim();
       const tr = $('.strip-track');
+      toolsAt(tr, hit);
       if (tr) tr.classList.add(hit ? 'hit' : 'miss');
 
       if (round >= total) {
@@ -669,7 +763,7 @@
 
         ${carArt(car.modelId, 'hero')}
         <div class="p-head">
-          <span class="tier">${TIER[model.tier].label}</span>
+          <span class="tier">${TIER[model.tier].label}</span> ${rarity(model)}
           <h2>${model.brand} ${model.name}</h2>
           <p class="year">${model.year} · собрано ${car.filled} из ${car.total} · состояние ${car.condition}%</p>
         </div>
@@ -730,7 +824,7 @@
       'Установить', async () => {
         try {
           await play('installPart', { userId: me, carId: car.id, slotKey, partId, key: `inst:${car.id}:${slotKey}:${partId}` });
-          save(); closeSheet(); render(); toast('Деталь установлена');
+          save(); closeSheet(); render(); toolsAt($('.hero'), true); toast('Деталь установлена');
         } catch (e) { errToast(e); }
       });
   }
@@ -744,6 +838,7 @@
     $('#view').innerHTML = `
       <section class="garage">
         <h1 class="page">Гараж</h1>
+        ${workshop(s.cars)}
 
         <div class="stat-grid">
           <div><b>${s.cars.length}</b><span>машин</span></div>
@@ -781,6 +876,7 @@
             ${carArt(c.modelId, 'thumb')}
             <div class="slot-txt">
               <b>${c.model.brand} ${c.model.name}</b>
+              ${rarity(c.model)}
               <small>${c.status === 'built' ? 'собран' : c.status === 'auction' ? 'на торгах' : c.status === 'exchange' ? 'в обмене' : 'в работе'} · ${c.filled}/${c.total} · ${fmt(c.value)} ₽</small>
               <div class="bar sm"><i style="width:${c.progress}%"></i></div>
             </div>
@@ -938,14 +1034,31 @@
       <img src="assets/ui/${icon}" alt="" onerror="this.remove()"><span>${label}</span>
     </button>`;
 
+  function hostPortrait(name) {
+    const hair = name === 'Вика' ? '<path fill="#b15e36" d="M6 37V19C6 0 34 0 34 19V37H27V18L17 12 12 19V37Z"/>' :
+      name === 'Петрович' ? '<path fill="#a5a6a4" d="M10 20Q20 34 30 20Q30 34 20 34T10 20M10 16V9Q20 -1 30 9V16Q13 7 10 16"/>' :
+      '<path fill="#23272c" d="M9 16V8L15 4 28 5 31 16 16 11Z M10 16H30V21H22L20 18 18 21H10Z"/>';
+    return `<svg aria-hidden="true" viewBox="0 0 40 40" width="44" height="44">
+      <circle cx="20" cy="20" r="20" fill="#6f4923"/><path fill="#394355" d="M1 40Q20 15 39 40Z"/>
+      <rect x="10" y="7" width="20" height="24" rx="10" fill="#edb579"/>
+      <path d="M14 18h3m6 0h3m-9 6q3 2 6 0" stroke="#3a261a" stroke-width="1.7" fill="none"/>${hair}</svg>`;
+  }
+
   function renderLots() {
-    if (!remote) S.refreshSystemLots(4);
+    if (!remote) { S.advance(Math.max(0,Date.now()-S.now())); S.refreshEvent(); S.refreshSystemLots(4); }
     const f = ui.lotFilter;
     const lots = lotsFor({ modelId: f.model, max: f.max, minCondition: f.cond });
     const s = snap();
     const dream = s.watch[0];
+    const special = lots.find(l => l.event);
 
     $('#marketBody').innerHTML = `
+      ${special ? `<button class="host-event" data-lot="${special.id}">
+        ${hostPortrait(special.event.host)}
+        <strong>${special.event.host} · ${special.event.title}</strong>
+        <span>${special.event.line}</span>
+        <b>${special.model.brand} ${special.model.name} › <time data-ts="${special.endsAt}">${timeLeft(special.endsAt)}</time></b>
+      </button>` : ''}
       <div class="filter-row">
         <select class="select" id="fModel">
           <option value="">Все модели</option>
@@ -989,7 +1102,7 @@
           <span class="lot-time" data-ts="${l.endsAt}">${timeLeft(l.endsAt)}</span>
         </div>
         <div class="lot-name">${m.brand} ${m.name}</div>
-        <div class="lot-meta">Состояние ${l.condition}% · ${partsCount ? `${partsCount} дет.` : 'пустая комплектация'}</div>
+        <div>${rarity(m)} <small>· Ставок: ${l.bidsCount}</small></div><div class="lot-meta">Состояние ${l.condition}% · ${partsCount ? `${partsCount} дет.` : 'пустая комплектация'}</div>
         <div class="lot-price">
           <b>${fmt(l.current || l.startPrice)} ₽</b>
           <span>${l.current ? 'ставка' : 'старт'} · шаг ${fmt(l.step)}</span>
@@ -998,10 +1111,10 @@
     </button>`;
   }
 
-  function openLot(lotId) {
+  function openLot(lotId, fresh) {
     const s = snap();
     const record = S.db.lots[lotId];
-    const l = remote ? remote.lots.find(lot => lot.id === lotId) : record && S.lotView(record, me);
+    const l = fresh || (remote ? remote.lots.find(lot => lot.id === lotId) : record && S.lotView(record, me));
     if (!l) { toast("Лот уже закрыт"); return; }
     const m = l.model;
     const parts = ((l.spec && l.spec.slots) || []).filter(p => p.partName);
@@ -1034,7 +1147,8 @@
           <span class="lot-time" data-ts="${l.endsAt}">${timeLeft(l.endsAt)}</span>
         </div>
         <h2>${m.brand} ${m.name}</h2>
-        <p class="year">${m.year} · состояние ${l.condition}% · ${l.bidsCount} ставок</p>
+        ${rarity(m)}
+        <p class="year">${l.leaderName ? 'Лидер: ' + escapeText(l.leaderName) + ' · ' : ''}${m.year} · состояние ${l.condition}% · Ставок: ${l.bidsCount}</p>
       </div>
 
       ${parts.length ? `<div class="installed">
@@ -1050,7 +1164,7 @@
 
       ${statusHtml}
 
-      ${!closed ? `
+      ${!closed && l.sellerId !== me ? `
         <div class="bid-box">
           <label class="lbl">Ваша ставка</label>
           <div class="bid-input">
@@ -1067,18 +1181,22 @@
       ${iWin ? `<button class="cta" data-goto="garage">В гараж</button>` : ''}
     `);
 
+    liveLot = closed ? null : l;
     const input = $('#bidAmount');
     if (input) {
       input.addEventListener('input', () => {
-        const v = Math.max(min, Math.round(Number(input.value) || 0));
+        const v = Math.round(Number(input.value) || 0);
+        $('#bidBtn').disabled = leader || v < min;
+        if (v < min) { $('#bidBtn').textContent = 'Минимум ' + fmt(min) + ' ₽'; return; }
         $('#bidBtn').textContent = `Поставить ${fmt(v)} ₽`;
       });
     }
 
     const quick = $('[data-quick]');
     if (quick) quick.onclick = () => {
-      const v = Math.round(Number(input.value) || min) + l.step;
+      const v = Math.max(min,Math.round(Number(input.value) || min) + l.step);
       input.value = v;
+      $('#bidBtn').disabled = leader;
       $('#bidBtn').textContent = `Поставить ${fmt(v)} ₽`;
     };
 
@@ -1106,6 +1224,7 @@
     const list = remote ? remote.parts.filter(p => !ui.partSlot || p.slot === ui.partSlot) : S.partListings({ slot: ui.partSlot });
 
     $('#marketBody').innerHTML = `
+      <button aria-pressed="${!!ui.playerTrade}" class="chip ${ui.playerTrade ? 'on' : ''}" data-player-trade>Только игроки</button>
       <div class="filters">
         <button class="chip ${!ui.partSlot ? 'on' : ''}" data-slot-filter="">Все</button>
         ${Object.keys(D.SLOT_INFO).map(k =>
@@ -1115,7 +1234,8 @@
       ${m ? `<p class="hint left">Подбираем для ${m.brand} ${m.name}</p>` : ''}
 
       <div class="lot-list">
-        ${list.map(p => {
+        ${ui.playerTrade && !list.some(p => !p.isSystem) ? '<p class="fine">В этой категории пока нет предложений игроков.</p>' : ''}
+        ${list.filter(p => !ui.playerTrade || !p.isSystem).sort((a,b)=>a.price-b.price).map(p => {
           const fits = m ? D.fits(D.partById(p.defId), m) : null;
           return `<div class="part-row">
             <span class="slot-ic">${partIcon(p.slot)}</span>
@@ -1126,7 +1246,7 @@
             </div>
             <div class="part-buy">
               <b>${fmt(p.price)} ₽</b>
-              <button class="mini gold" data-buy="${p.id}">Купить</button>
+              <button class="mini gold" data-buy="${p.id}" ${p.sellerId === me ? 'disabled' : ''}>${p.sellerId === me ? 'Твой лот' : 'Купить'}</button>
             </div>
           </div>`;
         }).join('')}
@@ -1461,6 +1581,7 @@
       try {
         await play('inspect', { userId: me, deliveryId: insp.dataset.inspect, key: `ins:${me}:${insp.dataset.inspect}` });
         save(); render();
+        toolsAt(null,false);
         const car = snap().deliveries.find(d => String(d.id) === insp.dataset.inspect);
         const good = car?.slots.find(slot => slot.state === 'good');
         const line = good ? '«' + good.name + '» — в отличном состоянии. Присмотрись!' : 'Осмотр закончил. Сверь состояние деталей с ценой выкупа.';
@@ -1493,7 +1614,7 @@
     if (scrap) {
       try {
         const r = await play('sellScrap', { userId: me, key: `scrap:${me}:${Date.now()}` });
-        save(); render(); toast(`Сдано ${r.amount} · +${fmt(r.price)} ₽`);
+        reward(scrap, r.price); save(); render(); toast(`Сдано ${r.amount} · +${fmt(r.price)} ₽`);
       } catch (e) { errToast(e); }
       return;
     }
@@ -1553,6 +1674,7 @@
     const sf = t.closest('[data-slot-filter]');
     if (sf) { ui.partSlot = sf.dataset.slotFilter || null; renderParts(); return; }
 
+    if (t.closest('[data-player-trade]')) { ui.playerTrade = !ui.playerTrade; renderParts(); return; }
     const lot = t.closest('[data-lot]');
     if (lot) { openLot(lot.dataset.lot); return; }
 
@@ -1569,7 +1691,7 @@
     if (bb) {
       try {
         const r = await play('buyback', { userId: me, partId: bb.dataset.buyback, key: `bb:${me}:${bb.dataset.buyback}` });
-        save(); render(); toast(`Продано за ${fmt(r.price)} ₽`);
+        reward(bb, r.price); save(); render(); toast(`Продано за ${fmt(r.price)} ₽`);
       } catch (err) { errToast(err); }
       return;
     }
@@ -1579,9 +1701,21 @@
       const s = snap();
       const p = s.parts.find(x => x.id === lp.dataset.listpart);
       if (p) {
-        const price = Math.round(p.value * 0.8);
-        await play('listPart', { userId: me, partId: p.id, price, key: `lp:${me}:${p.id}` });
-        save(); render(); toast(`Выставлено за ${fmt(price)} ₽`);
+        sheet(`<h2>${escapeText(p.name)}</h2><p>Оценка · ${fmt(p.value)} ₽</p>
+          <label class="lbl" for="askPrice">Цена продажи, ₽</label>
+          <div class="bid-input"><input id="askPrice" type="number" min="1" inputmode="numeric" value="${Math.round(p.value*.8)}"></div>
+          <button class="cta" id="postPart">Выставить на рынок</button>
+          <button class="cta ghost" data-close="1">Отмена</button>`);
+        $('#postPart').onclick = async event => {
+          const price = Number($('#askPrice').value);
+          if (!Number.isSafeInteger(price) || price <= 0) return toast('Укажи целую цену больше нуля');
+          const button = event.currentTarget;
+          button.disabled = true;
+          try {
+            await play('listPart', { userId: me, partId: p.id, price, key: `lp:${me}:${p.id}:${Date.now()}` });
+            save(); if (button.isConnected) closeSheet(); render(); toast(`Выставлено за ${fmt(price)} ₽`);
+          } catch (error) { button.disabled = false; errToast(error); }
+        };
       }
       return;
     }
@@ -1590,7 +1724,7 @@
     if (ord) {
       try {
         const r = await play('completeOrder', { userId: me, orderId: ord.dataset.order, key: `ord:${me}:${ord.dataset.order}` });
-        save(); render(); toast(`+${fmt(r.reward)} ₽`);
+        reward(ord, r.reward); save(); render(); toast(`+${fmt(r.reward)} ₽`);
       } catch (err) { errToast(err); }
       return;
     }
@@ -1732,6 +1866,7 @@
     if (e.target.id === 'fEra') { ui.era = e.target.value; ui.limit = 24; renderCatalog(); }
     if (e.target.id === 'fBody') { ui.body = e.target.value; ui.limit = 24; renderCatalog(); }
     if (e.target.id === 'fMarket') { ui.market = e.target.value; ui.limit = 24; renderCatalog(); }
+    if (e.target.id === 'fRarity') { ui.rarity = e.target.value; ui.limit = 24; renderCatalog(); }
     if (e.target.id === 'fPrice') { ui.priceMax = Number(e.target.value) || 0; ui.limit = 24; renderCatalog(); }
     if (e.target.id === 'fAvail') { ui.onlyAvailable = e.target.checked; ui.limit = 24; renderCatalog(); }
     if (e.target.id === 'fModel') { ui.lotFilter.model = e.target.value || null; renderLots(); }
@@ -1745,10 +1880,13 @@
       el.textContent = timeLeft(Number(el.dataset.ts));
     });
     if (remote) return;
+    S.advance(Math.max(0, Date.now()-S.now()));
+    if (S.refreshEvent()) { save(); if (ui.tab === 'market' && ui.marketTab === 'lots') renderLots(); }
     const due = Object.values(S.db.lots).some(l => l.status === 'open' && l.endsAt <= S.now());
     if (due) {
       const closed = S.closeDueLots();
       if (closed.length) {
+        if (liveLot && S.db.lots[liveLot.id].status !== 'open') openLot(liveLot.id);
         save(); render();
         if (closed.some(c => c.winnerId === me)) toast('Машина в гараже');
       }
@@ -1802,6 +1940,54 @@
     try { await requestGame('state'); render(); } catch { /* next polling interval retries */ }
     finally { pending = false; }
   }, 15000);
+
+  // Read-only refresh never locks an incoming bid or replaces a typed amount.
+  let readingMarket = false;
+  setInterval(async () => {
+    if (!remote || pending || readingMarket || document.hidden || (ui.tab !== 'market' && !liveLot)) return;
+    if (!liveLot && ($('#sheet').classList.contains('open') || ui.marketTab === 'exchange' ||
+        document.activeElement?.matches('input,select'))) return;
+    const before = remote, previous = liveLot;
+    readingMarket = true;
+    try {
+      const data = await requestGame('market', {id: previous?.id, revision: previous ? previous.marketRevision : before.marketRevision});
+      if (data.unchanged) return;
+      if (remote !== before || pending || liveLot !== previous) return;
+      if (previous) {
+        const l = data.lot;
+        previous.marketRevision = data.marketRevision;
+        if (!l || (l.bidsCount === previous.bidsCount && l.status === previous.status && l.endsAt === previous.endsAt)) return;
+        const field = $('#bidAmount');
+        const focused = field === document.activeElement;
+        const typed = field && (field === document.activeElement || field.value !== field.defaultValue);
+        const scroll = $('#sheetBody').scrollTop;
+        l.marketRevision = data.marketRevision;
+        openLot(l.id, l);
+        const next = $('#bidAmount');
+        if (typed && next) {
+          next.value = field.value;
+          next.dispatchEvent(new Event('input'));
+          if (focused) next.focus({preventScroll:true});
+        }
+        $('#sheetBody').scrollTop = scroll;
+        if (l.status !== 'open') {
+          pending = true;
+          try { await requestGame('state'); render(); }
+          finally { pending = false; }
+        }
+        else if (previous.leaderId === me) toast('Твою ставку перебили');
+      } else if (ui.tab === 'market' && !$('#sheet').classList.contains('open')) {
+        remote.marketRevision = data.marketRevision;
+        const changed = JSON.stringify([remote.lots,remote.parts]) !== JSON.stringify([data.lots,data.parts]);
+        if (changed && data.lots && data.parts) {
+          remote.lots = data.lots; remote.parts = data.parts;
+          if (ui.marketTab === 'lots') renderLots();
+          if (ui.marketTab === 'parts') renderParts();
+        }
+      }
+    } catch { /* next refresh retries */ }
+    finally { readingMarket = false; }
+  }, 3000);
 
   startBoot();
 })();

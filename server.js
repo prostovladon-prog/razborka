@@ -266,7 +266,7 @@
       };
       const mine = viewerId && last && last.userId === viewerId;
       return {
-        id: l.id, kind: 'car', sellerId: l.sellerId, sellerName,
+        id: l.id, event: l.event || null, kind: 'car', sellerId: l.sellerId, sellerName,
         isSystem: l.sellerId === 'system',
         model: D.modelById(l.spec ? l.spec.modelId : (car(l.carId) ? car(l.carId).modelId : '')),
         spec, condition: spec ? spec.condition : null,
@@ -349,7 +349,11 @@
         const last = l.bids[l.bids.length - 1] || null;
 
         if (!last) {
-          if (l.carId && car(l.carId)) car(l.carId).status = 'garage';
+          if (l.carId && car(l.carId)) {
+            const returned = car(l.carId);
+            returned.status = l.previousStatus || 'garage';
+            returned.lock = null;
+          }
           l.status = 'expired';
           closed.push({ lotId: l.id, winnerId: null });
           return;
@@ -358,6 +362,14 @@
         const winner = user(last.userId);
         const price = last.amount;
         if (!winner || winner.balance < price) {
+          if (winner) {
+            winner.reserved = Math.max(0, winner.reserved - price);
+            delete winner.locks[l.id];
+          }
+          if (l.carId && car(l.carId)) {
+            car(l.carId).status = l.previousStatus || 'garage';
+            car(l.carId).lock = null;
+          }
           l.status = 'failed';
           closed.push({ lotId: l.id, winnerId: null, error: 'no funds' });
           return;
@@ -373,7 +385,11 @@
         if (l.carId && car(l.carId)) {
           acquired = car(l.carId);
           acquired.ownerId = winner.id;
-          acquired.status = 'garage';
+          acquired.status = l.previousStatus || 'garage';
+          acquired.lock = null;
+          for (const id of Object.values(acquired.parts)) {
+            if (part(id)) part(id).ownerId = winner.id;
+          }
         } else {
           acquired = makeCar(l.spec.modelId, winner.id, l.spec.condition, {}, 'auction');
           Object.keys(l.spec.parts || {}).forEach(slotKey => {
@@ -467,7 +483,7 @@
         const model = D.modelById(c.modelId);
         if (model.tier !== 'premium') fail('premium', 'Машина не премиальная');
         const cost = model.serviceWeek;
-        if (u.balance < cost) fail('money', 'Не хватает на сервис: ' + cost.toLocaleString('ru-RU') + ' ₽');
+        if (available(u) < cost) fail('money', 'Не хватает на сервис: ' + cost.toLocaleString('ru-RU') + ' ₽');
         u.balance -= cost;
         ledger(userId, 'service', -cost, c.id, 'Сервис: ' + model.brand + ' ' + model.name);
         const base = Math.max(now(), c.servicePaidUntil || now());
@@ -517,7 +533,7 @@
         if (!u || !l) fail('notfound', 'Лот не найден');
         if (l.status !== 'open') fail('sold', 'Уже продано');
         if (l.sellerId === userId) fail('self', 'Это ваша деталь');
-        if (u.balance < l.price) fail('money', 'Недостаточно средств');
+        if (available(u) < l.price) fail('money', 'Недостаточно средств');
         const pt = part(l.partId);
         if (!pt) fail('part', 'Деталь не найдена');
 
@@ -531,9 +547,10 @@
             seller.balance += payout;
             seller.stats.earned += payout;
             ledger(seller.id, 'part_sale', payout, l.id, 'Продажа детали');
+            notify(seller.id, 'sold', 'Деталь продана', D.partById(pt.defId).name + ': +' + payout.toLocaleString('ru-RU') + ' ₽', l.id);
           }
         }
-        pt.ownerId = userId; pt.status = 'inventory';
+        pt.ownerId = userId; pt.status = 'inventory'; pt.lock = null;
         l.status = 'sold';
         ledger(userId, 'part_buy', -l.price, l.id, D.partById(pt.defId).name);
         notify(userId, 'part', 'Деталь куплена', D.partById(pt.defId).name + ' в инвентаре.', pt.id);
@@ -666,7 +683,7 @@
         if (d.status !== 'waiting') fail('state', 'Биток уже разобран');
         if (!d.inspected) {
           const cost = cfg().inspectCost;
-          if (u.balance < cost) fail('money', 'Осмотр стоит ' + cost + ' ₽');
+          if (available(u) < cost) fail('money', 'Осмотр стоит ' + cost + ' ₽');
           u.balance -= cost;
           ledger(userId, 'inspect', -cost, d.id, 'Диагностика донора');
           d.inspected = true;
@@ -682,7 +699,7 @@
         .sort((a, b) => a.price - b.price)
         .map(d => {
           const v = deliveryView(d);
-          v.canAfford = !u || u.balance >= d.price;
+          v.canAfford = !u || available(u) >= d.price;
           return v;
         });
     };
@@ -695,7 +712,7 @@
         if (!u || !d) fail('notfound', 'Биток не найден');
         if (d.ownerId !== userId) fail('owner', 'Это чужой привоз');
         if (d.status !== 'waiting') fail('state', 'Биток уже разобран');
-        if (u.balance < d.price) fail('money', 'Не хватает на выкуп битка');
+        if (available(u) < d.price) fail('money', 'Не хватает на выкуп битка');
 
         u.balance -= d.price;
         u.stats.spent += d.price;
@@ -743,7 +760,7 @@
         const u = user(userId);
         if (!u) fail('user', 'Нет игрока');
         const cost = 5000;
-        if (u.balance < cost) fail('money', 'Вызов донора стоит 5 000 ₽');
+        if (available(u) < cost) fail('money', 'Вызов донора стоит 5 000 ₽');
         const waiting = Object.values(db.deliveries).filter(d => d.status === 'waiting' && d.ownerId === userId);
         if (waiting.length >= 6) fail('full', 'Привоз и так забит');
         u.balance -= cost;
@@ -1194,6 +1211,7 @@
       db.lots[l.id] = l;
       if (l.carId && car(l.carId)) {
         const c = car(l.carId);
+        l.previousStatus = c.status;
         c.status = 'auction';
         c.lock = l.id;
       }
@@ -1239,6 +1257,28 @@
     };
 
     /* ── системные лоты: пополнение рынка ────────────── */
+    // One shared timed lot per quarter hour. Persist the key across restarts.
+    api.refreshEvent = function () {
+      const period = 15 * 60000;
+      const round = Math.floor(now() / period);
+      if (db.eventRound === round || (round + 1) * period - now() < 60000) return;
+      const events = [
+        ['Петрович', 'Гаражная находка', 'Забрал из старого бокса. Под восстановление — самое то.', 'ru'],
+        ['Вика', 'Контейнер из Японии', 'Контейнер вскрыли. Кто заберёт японца?', 'jp'],
+        ['Серёга', 'Срочная продажа', 'Освобождаю место до следующего привоза. Старт ниже обычного!', ''],
+      ];
+      const [host, title, line, platform] = events[Math.floor(Math.random() * events.length)];
+      const pool = D.MODELS.filter(m => (!platform || m.platform === platform) && m.value <= 1800000 && m.tier !== 'premium');
+      if (!pool.length) return;
+      const model = pool[Math.floor(Math.random() * pool.length)];
+      const price = Math.max(5000, Math.round(model.value * (platform ? .07 : .04) / 1000) * 1000);
+      const id = api.devCreateLot({modelId: model.id, condition: 40 + Math.floor(Math.random()*46),
+        price, step: Math.max(1000, Math.round(price/20000)*1000), durationMs: (round+1)*period-now()});
+      db.lots[id].event = { host, title, line };
+      db.eventRound = round;
+      return id;
+    };
+
     api.refreshSystemLots = function (minOpen) {
       const openCount = Object.values(db.lots).filter(l => l.status === 'open').length;
       if (openCount >= (minOpen || 4)) return [];
