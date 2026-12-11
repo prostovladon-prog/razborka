@@ -52,7 +52,7 @@ function scheduleSave() {
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg',
+  '.mp3': 'audio/mpeg', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg',
   '.webp': 'image/webp',
   '.svg': 'image/svg+xml', '.json': 'application/json', '.md': 'text/markdown; charset=utf-8',
   '.woff2': 'font/woff2',
@@ -251,13 +251,29 @@ function serveStatic(req, res) {
   catch { res.writeHead(400); return res.end('bad request'); }
   if (url === '/') url = '/index.html';
   const publicFile = /^\/(?:index\.html|styles\.css|(?:app|art|cars100|cars400|data|manifest|premium30|server)\.js)$/.test(url);
-  const publicArt = /^\/assets\/(?:[a-z0-9_-]+\/)*[a-z0-9_.-]+\.(?:png|webp|svg|jpg|woff2)$/i.test(url);
+  const publicArt = /^\/assets\/(?:[a-z0-9_-]+\/)*[a-z0-9_.-]+\.(?:png|webp|svg|jpg|woff2|mp3)$/i.test(url);
   if (!publicFile && !publicArt) { res.writeHead(404); return res.end('not found'); }
   const file = path.resolve(ROOT, '.' + url);
   if (!file.startsWith(ROOT + path.sep)) { res.writeHead(403); return res.end('forbidden'); }
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404); return res.end('not found'); }
     const ext = path.extname(file).toLowerCase();
+    if (ext === '.mp3') {
+      const headers = { 'Content-Type': 'audio/mpeg', 'Accept-Ranges': 'bytes' };
+      const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
+      if (range) {
+        const start = Number(range[1]);
+        const end = Math.min(data.length - 1, Number(range[2] || data.length - 1));
+        if (start > end) {
+          res.writeHead(416, { 'Content-Range': 'bytes */' + data.length });
+          return res.end();
+        }
+        res.writeHead(206, { ...headers, 'Content-Range': 'bytes ' + start + '-' + end + '/' + data.length, 'Content-Length': end-start+1 });
+        return res.end(data.subarray(start, end+1));
+      }
+      res.writeHead(200, { ...headers, 'Content-Length': data.length });
+      return res.end(data);
+    }
     const isImg = ['.png', '.jpg', '.webp', '.svg'].includes(ext);
     res.writeHead(200, {
       'content-type': MIME[ext] || 'application/octet-stream',

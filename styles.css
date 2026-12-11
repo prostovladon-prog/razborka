@@ -1387,3 +1387,9 @@ html, body, button, input, select, textarea, dialog { touch-action: pan-x pan-y;
   }
   .tab { position: relative; }
 }
+
+@media (max-width: 380px) {
+  .feedback-settings { gap: 4px; }
+  .feedback-settings button { font-size: 12px; padding: 0 2px; }
+  .feedback-settings button::before { margin-right: 4px; }
+}

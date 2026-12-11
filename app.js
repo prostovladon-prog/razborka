@@ -1288,10 +1288,31 @@
     if (e.ctrlKey && e.cancelable) e.preventDefault();
   }, captureTouch);
 
-  const feedback = { sound: true, haptic: true };
+  const feedback = { sound: true, haptic: true, music: true };
   for (const key of Object.keys(feedback)) {
     try { feedback[key] = localStorage.getItem('razborka:' + key) !== 'off'; } catch {}
   }
+  // J.S. Bach, WTC I (1722), BWV 846, bars 1–11, electronic adaptation.
+  const music = new Audio();
+  music.preload = 'none';
+  music.loop = true;
+  music.src = 'assets/audio/bwv846.mp3';
+  let activated = false;
+  function syncMusic() {
+    if (!feedback.music || document.hidden || window.Telegram?.WebApp?.isActive === false) {
+      music.pause();
+    } else if (activated && music.paused) {
+      music.play().catch(() => { /* Retry on the next user gesture. */ });
+    }
+  }
+  document.addEventListener('visibilitychange', syncMusic);
+  window.addEventListener('pagehide', () => music.pause());
+  window.addEventListener('pageshow', syncMusic);
+  window.Telegram?.WebApp?.onEvent?.('deactivated', () => music.pause());
+  window.Telegram?.WebApp?.onEvent?.('activated', syncMusic);
+  document.addEventListener('click', e => {
+    if (e.isTrusted) { activated = true; syncMusic(); }
+  }, true);
   let audio, clickBuffer;
   function playClick() {
     const Context = window.AudioContext || window.webkitAudioContext;
@@ -1326,6 +1347,7 @@
     const key = button.dataset.feedback;
     if (Object.hasOwn(feedback, key)) {
       feedback[key] = !feedback[key];
+      if (key === 'music') syncMusic();
       button.setAttribute('aria-pressed', String(feedback[key]));
       try { localStorage.setItem('razborka:' + key, feedback[key] ? 'on' : 'off'); } catch {}
     }
@@ -1594,6 +1616,7 @@
       <div class="feedback-settings">
         <button data-feedback="sound" aria-pressed="${feedback.sound}">Звук</button>
         <button data-feedback="haptic" aria-pressed="${feedback.haptic}">Вибрация</button>
+        <button data-feedback="music" aria-pressed="${feedback.music}">Музыка</button>
       </div>
       <button id="renameProfile" class="cta ghost" ${prefs().nicknameChanges ? 'disabled' : ''}>Сменить ник</button>
       <button id="replayTutorial" class="cta">Пройти обучение</button>
