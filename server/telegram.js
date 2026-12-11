@@ -35,7 +35,10 @@ function greeting(message) {
     ? { url: 'https://t.me/' + username + '?startapp=' + match[1] }
     : { web_app: { url: 'https://razborka.77-221-147-102.sslip.io/' } };
   return { chat_id: message.chat.id, text: welcome, parse_mode: 'HTML',
-    reply_markup: { inline_keyboard: [[{ text: '🚀 Начать игру', ...launch }]] } };
+    reply_markup: { inline_keyboard: [
+      [{ text: '🚀 Начать игру', ...launch }],
+      [{ text: '📢 Новости игры', url: 'https://t.me/Razborkaappchanel' }],
+    ] } };
 }
 
 async function configure(call) {

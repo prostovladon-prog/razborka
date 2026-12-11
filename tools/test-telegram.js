@@ -4,6 +4,7 @@ const { greeting, configure } = require('../server/telegram.js');
 const msg = { chat: { id: 55, type: 'private' }, text: '/start' };
 const reply = greeting(msg);
 assert.equal(reply.chat_id,55);
+assert.equal(reply.reply_markup.inline_keyboard[1][0].url,'https://t.me/Razborkaappchanel');
 assert.match(reply.reply_markup.inline_keyboard[0][0].web_app.url,/^https:\/\/razborka\./);
 assert.equal(greeting({...msg,text:'/start@Razborkaapp R123'}).reply_markup.inline_keyboard[0][0].url,'https://t.me/Razborkaapp?startapp=R123');
 assert(!greeting({...msg,chat:{type:'group'}}));
