@@ -94,12 +94,20 @@
     const response = await fetch('/api/game', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'tma ' + initData },
-      body: JSON.stringify({ action, value }),
+      body: JSON.stringify({ action, value, initData }),
       signal: AbortSignal.timeout(5000),
     });
     if (response.status === 404) throw new Error('На сервере нужна новая версия игры');
-    if (response.status === 401) throw new Error('Открой игру заново через Telegram');
     const data = await response.json();
+    if (response.status === 401) {
+      const reasons = {
+        expired: 'Сессия истекла. Закрой игру и запусти её из бота',
+        signature: 'Подпись Telegram не подтверждена. Проверьте настройки бота на сервере',
+        config: 'На сервере не настроен бот',
+        missing: 'Сервер не получил данные входа Telegram',
+      };
+      throw new Error(reasons[data.code] || 'Не удалось подтвердить вход через Telegram');
+    }
     if (!response.ok) throw new Error(data.error || 'Сервер временно недоступен');
     remote = data.view;
     remoteClock = Date.now();

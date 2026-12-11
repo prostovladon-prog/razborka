@@ -14,7 +14,7 @@ const D = require('../data.js');
 const ROOT = path.join(__dirname, '..');
 const DB_FILE = process.env.DB_FILE || path.join(__dirname, 'db.json');
 const PORT = Number(process.env.PORT || 8080);
-const BOT_TOKEN = process.env.BOT_TOKEN || '';
+const BOT_TOKEN = (process.env.BOT_TOKEN || '').trim();
 const DEV = process.env.DEV === '1';
 let botUsername = process.env.BOT_USERNAME || '';
 if (!botUsername && BOT_TOKEN) {
@@ -58,21 +58,35 @@ const MIME = {
   '.woff2': 'font/woff2',
 };
 
-function verifyInitData(raw) {
-  if (!raw || !BOT_TOKEN) return null;
+// Telegram Mini Apps, production Ed25519 key (core.telegram.org/bots/webapps).
+const telegramKey = crypto.createPublicKey({
+  type: 'spki', format: 'der',
+  key: Buffer.from('302a300506032b6570032100' +
+    'e7bf03a2fa4602af4580703d88dda5bb59f32ed8b02a56c187fe7d34caed242d', 'hex'),
+});
+function verifyInitData(raw, failure = {}) {
+  const reject = code => { failure.code = code; return null; };
+  if (!raw || typeof raw !== 'string') return reject('missing');
+  if (!BOT_TOKEN) return reject('config');
   const params = new URLSearchParams(raw);
-  const hash = params.get('hash');
-  if (!hash || !/^[a-f0-9]{64}$/i.test(hash)) return null;
+  if (new Set(params.keys()).size !== [...params].length) return reject('invalid');
+  const hash = params.get('hash') || '';
   params.delete('hash');
-  const data = [...params.entries()]
-    .map(([k, v]) => `${k}=${v}`)
-    .sort()
-    .join('\n');
+  params.sort();
+  const fields = () => [...params].map(([k,v]) => k + '=' + v).join('\n');
   const secret = crypto.createHmac('sha256', 'WebAppData').update(BOT_TOKEN).digest();
-  const check = crypto.createHmac('sha256', secret).update(data).digest('hex');
-  if (!crypto.timingSafeEqual(Buffer.from(check, 'hex'), Buffer.from(hash, 'hex'))) return null;
-  const age = Date.now() / 1000 - Number(params.get('auth_date'));
-  if (age < -60 || age > 86400) return null;
+  const check = crypto.createHmac('sha256', secret).update(fields()).digest();
+  if (!/^[a-f0-9]{64}$/i.test(hash) || !crypto.timingSafeEqual(check, Buffer.from(hash, 'hex'))) {
+    const signature = params.get('signature') || '';
+    const botId = BOT_TOKEN.match(/^([0-9]+):/)?.[1];
+    params.delete('signature');
+    if (!botId || !/^[A-Za-z0-9_-]{86}(==)?$/.test(signature) ||
+        !crypto.verify(null, Buffer.from(botId + ':WebAppData\n' + fields()), telegramKey,
+          Buffer.from(signature, 'base64url'))) return reject('signature');
+  }
+  const date = Number(params.get('auth_date'));
+  const age = Date.now() / 1000 - date;
+  if (!Number.isSafeInteger(date) || age < -60 || age > 86400) return reject('expired');
   try {
     const user = JSON.parse(params.get('user') || '{}');
     return Number.isSafeInteger(user.id) && user.id > 0
@@ -80,12 +94,11 @@ function verifyInitData(raw) {
   } catch { return null; }
 }
 
-function identity(req) {
+function identity(req, fallback, failure) {
   const devId = req.headers['x-dev-user'];
   if (DEV && typeof devId === 'string' && /^[a-z0-9_-]{1,48}$/i.test(devId)) return { id: 'test-' + devId };
   const auth = String(req.headers.authorization || '');
-  if (auth.startsWith('tma ')) return verifyInitData(auth.slice(4));
-  return null;
+  return verifyInitData(auth.startsWith('tma ') ? auth.slice(4) : fallback, failure);
 }
 const userId = req => identity(req)?.id;
 
@@ -122,8 +135,9 @@ function readBody(req) {
 
 const routes = {
   'POST /api/game': async (req, res, body) => {
-    const account = identity(req);
-    if (!account) return json(res, 401, { error: 'Открой игру через Telegram' });
+    const failure = {};
+    const account = identity(req, body?.initData, failure);
+    if (!account) return json(res, 401, { code: failure.code || 'invalid', error: 'Открой игру через Telegram' });
     const { id, start } = account;
     const { action, value } = body;
     if (action === 'session') {
