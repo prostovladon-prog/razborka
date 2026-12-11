@@ -455,15 +455,40 @@
   }
 
   /* ── привоз ───────────────────────────────────────── */
+  function mechanic(line, interactive = false) {
+    const tag = interactive ? 'button' : 'div';
+    return `<${tag} class="mechanic" ${interactive ? 'type="button" data-advice' : ''}>
+      <img src="assets/ui/mechanic.svg" width="52" height="52" alt="">
+      <span><strong>Михалыч · механик</strong><span class="advice" aria-live="polite">${escapeText(line)}</span></span>
+      ${interactive ? '<span class="next-tip">Ещё ›</span>' : ''}
+    </${tag}>`;
+  }
+
+  function garageTips(s, dream) {
+    const tips = [];
+    if (!s.deliveries.length) tips.push('Площадка пустая. Вызовем донора?');
+    else if (!s.deliveries.some(d => d.canAfford)) {
+      tips.push(s.scrap ? 'На выкуп пока не хватает. Жми «Лом», сдадим остатки.' : 'На выкуп пока не хватает. Загляни в гараж — что продадим?');
+    }
+    if (dream) tips.push(`${dream.brand} ${dream.name}? Уважаю! Сверь детали с проектом перед выкупом.`);
+    else tips.push('Сначала выбери мечту. Будем знать, за какими деталями охотиться.');
+    tips.push('Под вопросами — состояние деталей. Осмотр покажет, что уцелело.',
+      'На разборе лови момент. Попадёшь в зону — заберёшь деталь.',
+      'Не спеши сдавать всё в лом. Лишние детали можно выставить на рынок.');
+    return tips;
+  }
+
+  let adviceIndex = 0;
   function renderDelivery() {
     if (!remote) S.refreshDeliveries(me, 3);
     const s = snap();
+    adviceIndex = 0;
     const dream = s.watch[0] ? D.modelById(s.watch[0]) : null;
 
     $('#view').innerHTML = `
       <section class="delivery">
         <h1 class="page">Привоз</h1>
-        <p class="sub">Битки на разбор. Выкупай, бей по слотам, забирай детали.</p>
+        ${mechanic(garageTips(s, dream)[0], true)}
 
         <div class="delivery-top">
           <button class="dream-chip" data-goto="catalog">
@@ -598,6 +623,8 @@
         <p class="year">Попаданий ${res.hits} из ${total} · лом ${res.scrap} · заплачено ${fmt(res.paid)} ₽</p>
       </div>
 
+      ${mechanic(res.parts.some(p => p.quality === 2) ? 'Глянь, есть деталь в идеале! Такую я бы приберёг.' :
+        res.parts.length ? 'Руки на месте! Сверим добычу с проектом?' : 'Эх, один лом. Сдадим его в гараже.')}
       ${res.parts.length ? `<div class="inv-list">
         ${res.parts.map(p => `<div class="inv-row">
           <span class="slot-ic">${partIcon(p.slot)}</span>
@@ -1420,11 +1447,26 @@
     const strip = t.closest('[data-strip]');
     if (strip) { startStrip(strip.dataset.strip); return; }
 
+    const advice = t.closest('[data-advice]');
+    if (advice) {
+      const s = snap();
+      const tips = garageTips(s, s.watch[0] && D.modelById(s.watch[0]));
+      adviceIndex = (adviceIndex + 1) % tips.length;
+      advice.querySelector('.advice').textContent = tips[adviceIndex];
+      return;
+    }
+
     const insp = t.closest('[data-inspect]');
     if (insp) {
       try {
         await play('inspect', { userId: me, deliveryId: insp.dataset.inspect, key: `ins:${me}:${insp.dataset.inspect}` });
-        save(); render(); toast('Диагностика готова');
+        save(); render();
+        const car = snap().deliveries.find(d => String(d.id) === insp.dataset.inspect);
+        const good = car?.slots.find(slot => slot.state === 'good');
+        const line = good ? '«' + good.name + '» — в отличном состоянии. Присмотрись!' : 'Осмотр закончил. Сверь состояние деталей с ценой выкупа.';
+        const tip = $('.delivery .advice');
+        if (tip) tip.textContent = line;
+        if (!tip || tip.getBoundingClientRect().bottom < 60) toast('Михалыч: ' + line);
       } catch (e) { errToast(e); }
       return;
     }
