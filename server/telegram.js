@@ -56,12 +56,40 @@ async function configure(call) {
   return (await call('getWebhookInfo')).url ? 'webhook' : 'poll';
 }
 
+function createSender(call) {
+  let fileId;
+  return async reply => {
+    const { text, ...fields } = reply;
+    try {
+      let payload;
+      if (fileId) {
+        payload = { ...fields, caption: text, photo: fileId };
+      } else {
+        const bytes = await require('node:fs/promises').readFile(require('node:path').join(__dirname, 'welcome.jpg'));
+        payload = new FormData();
+        payload.set('chat_id', String(fields.chat_id));
+        payload.set('caption', text);
+        payload.set('parse_mode', fields.parse_mode);
+        payload.set('reply_markup', JSON.stringify(fields.reply_markup));
+        payload.set('photo', new Blob([bytes], { type: 'image/jpeg' }), 'welcome.jpg');
+      }
+      const sent = await call('sendPhoto', payload);
+      fileId = sent.photo?.at(-1)?.file_id;
+    } catch (error) {
+      if (error.code !== 400 && error.code !== 'ENOENT') throw error;
+      fileId = undefined;
+      await call('sendMessage', reply);
+    }
+  };
+}
+
 async function startBot(token) {
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   async function call(method, body = {}) {
     const response = await fetch('https://api.telegram.org/bot' + token + '/' + method, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body), signal: AbortSignal.timeout(40000),
+      method: 'POST', signal: AbortSignal.timeout(40000),
+      ...(body instanceof FormData ? { body } :
+        { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
     });
     const data = await response.json();
     if (!data.ok) throw Object.assign(new Error(method), {
@@ -69,6 +97,7 @@ async function startBot(token) {
     });
     return data.result;
   }
+  const sendWelcome = createSender(call);
   let offset = 0, ready = false;
   const since = Math.floor(Date.now()/1000);
   for (;;) {
@@ -84,7 +113,7 @@ async function startBot(token) {
       for (const update of updates) {
         const reply = greeting(update.message);
         if (reply && update.message.date >= since) {
-          try { await call('sendMessage', reply); }
+          try { await sendWelcome(reply); }
           catch (err) { if (![400,403].includes(err.code)) throw err; }
         }
         offset = update.update_id + 1;
@@ -98,4 +127,4 @@ async function startBot(token) {
     }
   }
 }
-module.exports = { startBot, configure, greeting };
+module.exports = { startBot, configure, greeting, createSender };

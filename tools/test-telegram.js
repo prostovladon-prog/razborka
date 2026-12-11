@@ -1,6 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
-const { greeting, configure } = require('../server/telegram.js');
+const { greeting, configure, createSender } = require('../server/telegram.js');
 const msg = { chat: { id: 55, type: 'private' }, text: '/start' };
 const reply = greeting(msg);
 assert.equal(reply.chat_id,55);
@@ -11,6 +11,28 @@ assert(!greeting({...msg,chat:{type:'group'}}));
 assert(!greeting({...msg,text:'/start@anotherbot'}));
 assert(!greeting({...msg,text:'привет'}));
 (async () => {
+  const sent = [];
+  const send = createSender(async (method, payload) => {
+    sent.push([method, payload]);
+    return {photo:[{file_id:'cached-banner'}]};
+  });
+  await send(reply);
+  assert.equal(sent[0][0],'sendPhoto');
+  const form = sent[0][1];
+  assert.equal(form.get('photo').type,'image/jpeg');
+  assert(form.get('photo').size > 1000);
+  assert.equal(form.get('caption'),reply.text);
+  assert(reply.text.length < 1024);
+  assert.deepEqual(JSON.parse(form.get('reply_markup')),reply.reply_markup);
+  await send(greeting({...msg,text:'/start R123'}));
+  assert.equal(sent[1][1].photo,'cached-banner');
+  assert(sent[1][1].reply_markup.inline_keyboard[0][0].url.endsWith('startapp=R123'));
+  let fallback;
+  await createSender(async (method, payload) => {
+    if (method === 'sendPhoto') throw {code:400};
+    fallback = [method,payload];
+  })(reply);
+  assert.deepEqual(fallback,['sendMessage',reply]);
   const calls=[];
   let username='other',url='';
   const mock=async (method,data)=>{
