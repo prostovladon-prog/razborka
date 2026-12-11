@@ -1417,12 +1417,12 @@ html, body, button, input, select, textarea, dialog { touch-action: pan-x pan-y;
   .feedback-settings button::before { margin-right: 4px; }
 }
 .mechanic {
-  display: grid; width: 100%; grid-template-columns: 52px 1fr auto;
+  display: grid; width: 100%; grid-template-columns: 56px 1fr auto;
   gap: 10px; align-items: center; text-align: left; margin: 12px 0;
   padding: 10px 12px 10px 8px; border-radius: 16px;
   background: linear-gradient(105deg,#392a18,#1b1c20 65%,#202025);
 }
-.mechanic img { border-radius: 50%; box-shadow: 0 0 15px #fcb53535; }
+.mechanic img, .host-event img { border-radius: 50%; object-fit: cover; box-shadow: 0 2px 8px #0007; }
 .mechanic strong {
   display: block; color: #ffd478; font-size: 10px; text-transform: uppercase;
   letter-spacing: .09em; margin-bottom: 3px;
@@ -1431,9 +1431,7 @@ html, body, button, input, select, textarea, dialog { touch-action: pan-x pan-y;
 .next-tip { font-size: 12px; font-weight: 700; color: #ffce68; }
 .delivery .dl-art { background: radial-gradient(ellipse at 48% 55%,#37302a,#101318 74%); }
 @media (prefers-reduced-motion: no-preference) {
-  .mechanic img { animation: radio-light 3.4s ease-in-out infinite alternate; }
   .delivery-card:first-child [data-strip]:enabled { animation: warm-light 2.6s ease-in-out infinite alternate; }
-  @keyframes radio-light { to { box-shadow: 0 0 19px #fcb53569; transform: translateY(-2px); } }
   @keyframes warm-light { to { background-color: #614522; box-shadow: 0 0 15px #ffc04a36; } }
 }
 @media (max-width: 350px) {
@@ -1493,7 +1491,7 @@ body[data-light="dusk"] { --sky:#514965; --horizon:#f09257; --wash:#bb502a19; }
   @keyframes shower {to{transform:translate(-10.6px,46px) skew(-13deg)}}
 }
 
-.host-event {grid-template-columns:44px minmax(0,1fr);column-gap:12px;}
-.host-event svg {grid-row:1 / 4;align-self:center;border-radius:50%;overflow:hidden;}
-.host-event > :not(svg) {grid-column:2;}
+.host-event {grid-template-columns:54px minmax(0,1fr);column-gap:12px;}
+.host-event img {grid-row:1 / 4;align-self:center;}
+.host-event > :not(img) {grid-column:2;}
 .host-event time {white-space:nowrap;}

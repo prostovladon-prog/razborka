@@ -551,7 +551,7 @@
   function mechanic(line, interactive = false) {
     const tag = interactive ? 'button' : 'div';
     return `<${tag} class="mechanic" ${interactive ? 'type="button" data-advice' : ''}>
-      <img src="assets/ui/mechanic.svg" width="52" height="52" alt="">
+      <img src="assets/ui/mikhalych.webp" width="56" height="56" alt="">
       <span><strong>Михалыч · механик</strong><span class="advice" aria-live="polite">${escapeText(line)}</span></span>
       ${interactive ? '<span class="next-tip">Ещё ›</span>' : ''}
     </${tag}>`;
@@ -1035,13 +1035,9 @@
     </button>`;
 
   function hostPortrait(name) {
-    const hair = name === 'Вика' ? '<path fill="#b15e36" d="M6 37V19C6 0 34 0 34 19V37H27V18L17 12 12 19V37Z"/>' :
-      name === 'Петрович' ? '<path fill="#a5a6a4" d="M10 20Q20 34 30 20Q30 34 20 34T10 20M10 16V9Q20 -1 30 9V16Q13 7 10 16"/>' :
-      '<path fill="#23272c" d="M9 16V8L15 4 28 5 31 16 16 11Z M10 16H30V21H22L20 18 18 21H10Z"/>';
-    return `<svg aria-hidden="true" viewBox="0 0 40 40" width="44" height="44">
-      <circle cx="20" cy="20" r="20" fill="#6f4923"/><path fill="#394355" d="M1 40Q20 15 39 40Z"/>
-      <rect x="10" y="7" width="20" height="24" rx="10" fill="#edb579"/>
-      <path d="M14 18h3m6 0h3m-9 6q3 2 6 0" stroke="#3a261a" stroke-width="1.7" fill="none"/>${hair}</svg>`;
+    const portraits = { 'Вика': 'vika', 'Петрович': 'petrovich', 'Серёга': 'seryoga' };
+    const file = portraits[name];
+    return file ? `<img src="assets/ui/${file}.webp" width="54" height="54" alt="">` : '';
   }
 
   function renderLots() {
