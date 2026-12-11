@@ -30,8 +30,8 @@ const game = createServer({
   get botUsername() { return botUsername; },
 });
 if (fs.existsSync(DB_FILE)) {
-  try { game.importState(JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))); }
-  catch (e) { game.seed(); }
+  try { if (!game.importState(JSON.parse(fs.readFileSync(DB_FILE, 'utf8')))) throw new Error('Invalid state'); }
+  catch (e) { throw new Error('Не удалось прочитать базу игры. Восстановите резервную копию.'); }
 } else {
   game.seed();
 }
@@ -43,14 +43,17 @@ function scheduleSave() {
   if (saveTimer) return;
   saveTimer = setTimeout(() => {
     saveTimer = null;
-    try {
-      const temporary = DB_FILE + '.tmp';
-      fs.writeFileSync(temporary, JSON.stringify(game.exportState()), { mode: 0o600 });
-      fs.renameSync(temporary, DB_FILE);
-    }
+    try { saveNow(); }
     catch (e) { console.error('save failed', e.message); }
   }, 800);
 }
+
+function saveNow() {
+  const temporary = DB_FILE + '.tmp';
+  fs.writeFileSync(temporary, JSON.stringify(game.exportState()), { mode: 0o600 });
+  fs.renameSync(temporary, DB_FILE);
+}
+const shop = require('./shop.js').makeShop(game, saveNow);
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -113,10 +116,11 @@ const actions = new Set([
 function playerView(id) {
   return {
     marketRevision,
+    shop: shop.view(id),
     player: game.snapshot(id),
     lots: game.lots({ viewerId: id }),
     parts: game.partListings(),
-    leaders: game.leaderboard().filter(player => player.id.startsWith('tg') || player.id.startsWith('test-')).slice(0, 100),
+    leaders: shop.badges(game.leaderboard().filter(player => player.id.startsWith('tg') || player.id.startsWith('test-')).slice(0, 100)),
   };
 }
 
@@ -159,6 +163,23 @@ const routes = {
       return json(res, 200, { view: playerView(id), inviteError });
     }
     if (!game.user(id)) return json(res, 409, { error: 'Начни новую игровую сессию' });
+    if (action === 'invoice') return json(res, 200, {url:await shop.invoice(id,value)});
+    if (action === 'findShowroom') {
+      const name = String(value || '').trim().toLowerCase();
+      const player = Object.values(game.db.users).find(u=>/^tg[0-9]+$/.test(u.id) && u.nicknameSet && u.name.toLowerCase()===name);
+      if (!player) return json(res,400,{error:'Проверь точное написание ника'});
+      return json(res,200,{display:shop.display(player.id)});
+    }
+    if (action === 'visit') {
+      if (typeof value !== 'string' || !/^(tg[0-9]+|test-[a-z0-9_-]+)$/.test(value) || !game.user(value)) {
+        return json(res,404,{error:'Гараж не найден'});
+      }
+      return json(res,200,{display:shop.display(value)});
+    }
+    if (action === 'equip') {
+      shop.equip(id,value);
+      return json(res,200,{view:playerView(id)});
+    }
     if (action === 'market') {
       if (value?.revision === marketRevision) return json(res, 200, { unchanged: true });
       const lot = typeof value?.id === 'string' && Object.hasOwn(game.db.lots, value.id) ? game.db.lots[value.id] : null;
@@ -326,7 +347,7 @@ const srv = http.createServer(async (req, res) => {
 
 srv.listen(PORT, () => {
   if (BOT_TOKEN && !DEV && process.env.TELEGRAM_WELCOME !== '0') {
-    void require('./telegram.js').startBot(BOT_TOKEN);
+    void require('./telegram.js').startBot(BOT_TOKEN,shop);
   }
   console.log(`РАЗБОРКА: http://localhost:${PORT} · models: ${D.MODELS.length} · dev: ${DEV}`);
 });

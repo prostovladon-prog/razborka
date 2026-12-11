@@ -109,7 +109,7 @@
       throw new Error(reasons[data.code] || 'Не удалось подтвердить вход через Telegram');
     }
     if (!response.ok) throw new Error(data.error || 'Сервер временно недоступен');
-    if (action === 'market') return data;
+    if (['market','visit','invoice','findShowroom'].includes(action)) return data;
     remote = data.view;
     remoteClock = Date.now();
     me = remote.player.userId;
@@ -186,12 +186,15 @@
   updateLight();
   setInterval(updateLight, 60000);
   document.addEventListener('visibilitychange', updateLight);
-  function workshop(cars) {
-    const car = cars.find(c => c.status === 'built') || cars.find(c => c.status === 'garage');
+  function workshop(cars, display = remote?.shop?.display) {
+    const exhibit = display?.cars.find(c=>c.key===display.featured);
+    const car = (exhibit && (cars.find(c=>c.id===exhibit.key) || {modelId:exhibit.model})) || cars.find(c => c.status === 'built') || cars.find(c => c.status === 'garage');
     const engine = car?.status === 'built' && !/^(tesla_|plaid|taycan|nissan_leaf|kia_ev6)/.test(car.modelId);
-    return `<div class="workshop" aria-hidden="true">
+    return `<div class="workshop finish-${exhibit?.edition?exhibit.model:'base'} scene-${display?.garage || 'base'}">
       <div class="gate"><i></i></div><div class="lamp"></div>
       ${car ? carArt(car.modelId, 'display-car') : ''}
+      ${exhibit?.plate ? plateTag(exhibit.plate) : ''}
+      ${exhibit?.edition ? `<span class="edition-label">${exhibit.edition}${exhibit.serial ? ' №'+exhibit.serial : ''}</span>` : ''}
       ${engine ? '<i class="exhaust"></i>' : ''}
       ${Array.from({length:10}, (_,i)=>`<i class="dust" style="left:${(i*37+7)%100}%;top:${(i*23+17)%94}%;animation-delay:-${i*1.7}s"></i>`).join('')}
     </div>`;
@@ -866,8 +869,9 @@
 
     $('#view').innerHTML = `
       <section class="garage">
-        <h1 class="page">Гараж</h1>
+        <h1 class="page">Гараж ${vipTag(remote?.shop?.display)}</h1>
         ${workshop(s.cars)}
+        ${remote?.shop ? `<div class="salon-links"><button data-salon>★ Автосалон</button><button data-showroom>Моя витрина ›</button></div>` : ''}
 
         <div class="stat-grid">
           <div><b>${s.cars.length}</b><span>машин</span></div>
@@ -1359,6 +1363,93 @@
   }
 
   /* ── топ ──────────────────────────────────────────── */
+  const salonTabs = {plate:'Номера',vip:'VIP',garage:'Гаражи',car:'Авто'};
+  const plateTag = name => `<span class="reg-tag">${name.split(' ')[0]}<small>${name.split(' ')[1]}</small></span>`;
+  const vipTag = d => d?.title ? `<span class="vip-tag vip-${d.vip}">${d.title}</span>` : '';
+  function productArt(p) {
+    if (p.type === 'plate') return plateTag(p.name);
+    if (p.type === 'vip') return vipTag({title:p.name,vip:p.sku});
+    if (p.type === 'garage') return `<img class="room-shot" src="assets/bg/${p.sku}.webp" alt="">`;
+    return carArt(p.sku,'thumb',true);
+  }
+  function itemInfo(p) {
+    if (p.type === 'plate') return 'Один на сервер. Переносится между твоими машинами на витрине.';
+    if (p.type === 'garage') return 'Постоянный интерьер твоего гаража и публичной витрины.';
+    if (p.type === 'vip') return 'Знак и цвет имени в профиле, рейтинге и гараже. ' +
+      (p.days ? '30 дней, без автопродления.' : 'Бессрочно.');
+    return 'Выставочная машина. Без продажи, обмена и разбора.' + (p.limit ? ' Тираж 100 штук.' : '');
+  }
+  function salon(type='car') {
+    const {items,ready}=remote.shop;
+    sheet(`<div class="salon-head"><h2>Автосалон</h2><button data-close>Закрыть</button></div>
+      <div class="salon-tabs">${Object.entries(salonTabs).map(([k,n])=>
+        `<button class="${type===k?'chosen':''}" data-salon="${k}">${n}</button>`).join('')}</div>
+      <p class="salon-info">За Telegram Stars · без преимуществ в торгах</p>
+      ${!ready?'<p class="fine">Оплата пока недоступна. Можно посмотреть коллекцию.</p>':''}
+      ${items.filter(p=>p.type===type).map(p=>`<button class="salon-item" data-item="${p.sku}">
+        <span class="salon-art finish-${p.sku}">${productArt(p)}</span>
+        <span><strong>${p.name}</strong><small>${p.until?'До '+new Date(p.until).toLocaleDateString('ru-RU'):p.days?'30 дней':p.limit?'Серия · 100 шт.':p.type==='plate'?'Единственный экземпляр':'Бессрочно'}</small>
+        <b>${p.owned?'В коллекции ›':p.unavailable?'Занято':fmt(p.price)+' ★'}</b></span></button>`).join('')}
+      ${type==='garage'?'<button class="cta ghost" data-equip="standard">Вернуть обычный гараж</button>':''}
+      <button class="cta ghost" data-showroom>Моя витрина</button>`);
+    $('#sheetBody').scrollTop=0;
+  }
+  function itemDetails(sku) {
+    const p=remote.shop.items.find(item=>item.sku===sku);
+    const cars=remote.shop.display.cars;
+    const plate=p.type==='plate';
+    sheet(`<div class="salon-head"><button data-salon="${p.type}">‹ Назад</button><button data-close>Закрыть</button></div>
+      <div class="salon-preview finish-${sku}">${productArt(p)}</div>
+      <h2>${p.name}</h2><p class="salon-info">${itemInfo(p)}</p>
+      ${p.owned ? (plate ? cars.map(c=>`<button class="cta ghost" data-equip="${sku}" data-mount="${c.key}">${c.edition || D.modelById(c.model).name} · ${c.plate || 'Установить'}</button>`).join('') +
+        (cars.length?'<button class="cta ghost" data-equip="'+sku+'">Снять номер</button>':'<p>Сначала получи машину.</p>') :
+        `<button class="cta" data-equip="${sku}">Выбрать</button>`) :
+        `<p class="fine">Покупка привязана к аккаунту. Перепродажа недоступна. Помощь и возвраты — /paysupport в боте.</p>
+        <button class="cta" data-invoice="${sku}" ${p.unavailable || !remote.shop.ready?'disabled':''}>${p.unavailable?'Занято':remote.shop.ready?'Купить за '+fmt(p.price)+' ★':'Оплата недоступна'}</button>`}
+    `);
+    $('#sheetBody').scrollTop=0;
+  }
+  function showroom(d, own) {
+    sheet(`<div class="salon-head"><h2 class="vip-${d.vip}">${escapeText(d.name)}</h2><button data-close>Закрыть</button></div>
+      ${vipTag(d)}${workshop([],d)}
+      <h3>Витрина · ${d.cars.length}</h3>
+      ${d.cars.map(c=>`<div class="car-row"><div class="finish-${c.edition?c.model:'base'}">${carArt(c.model,'thumb')}</div>
+        <div class="slot-txt"><b>${c.edition || D.modelById(c.model).brand+' '+D.modelById(c.model).name}</b>
+        ${c.plate?plateTag(c.plate):''}${c.serial?'<small>Экземпляр №'+c.serial+'</small>':''}
+        ${own?`<button class="mini gold" data-equip="feature" data-mount="${c.key}">${d.featured===c.key?'На обложке':'На обложку'}</button>`:''}</div></div>`).join('') || '<p>В гараже пока нет машин.</p>'}
+      ${own?'<button class="cta" data-salon>Автосалон</button>':''}`);
+    $('#sheetBody').scrollTop=0;
+  }
+  async function purchase(sku,button) {
+    const tg=window.Telegram?.WebApp;
+    if (!tg?.openInvoice) return toast('Открой игру в приложении Telegram');
+    button.disabled=true;
+    try {
+      const invoice=await requestGame('invoice',sku);
+      if (!button.isConnected) return;
+      tg.openInvoice(invoice.url,async status=>{
+        button.disabled=false;
+        if (!['paid','pending'].includes(status)) return toast(status==='cancelled'?'Оплата отменена':'Оплата не прошла');
+        for (let i=0;i<6;i++) {
+          await new Promise(resolve=>setTimeout(resolve,1000));
+          if (pending) continue;
+          pending=true;
+          try {
+            await requestGame('state');
+            if (remote.shop.items.some(p=>p.sku===sku && p.owned)) {
+              render();
+              if (button.isConnected && $('#sheet').classList.contains('open')) itemDetails(sku);
+              toast('Покупка в коллекции');
+              return;
+            }
+          } catch { /* wait for the bot to confirm */ }
+          finally { pending=false; }
+        }
+        toast('Ждём подтверждение Telegram. Проверь витрину чуть позже.');
+      });
+    } catch(e) { button.disabled=false; errToast(e); }
+  }
+
   function renderTop() {
     const s = snap();
     const rows = remote?.leaders || S.leaderboard();
@@ -1366,13 +1457,15 @@
       <section class="top-screen">
         <h1 class="page">Топ</h1>
         <p class="sub">Рейтинг по собранным проектам и выигранным лотам.</p>
+        ${remote?.shop ? `<div class="bid-input"><input id="garageSearch" maxlength="32" aria-label="Ник игрока" placeholder="Ник игрока"><button class="mini gold" data-find-room>В гараж</button></div>
+          <p class="fine">Нажми на игрока, чтобы посмотреть его гараж.</p>` : ''}
         <div class="lead-list">
-          ${rows.map((r, i) => `<div class="lead-row ${r.id === me ? 'me' : ''}">
+          ${rows.map((r, i) => `<button type="button" style="width:100%;text-align:left" ${remote?.shop ? `data-visit="${r.id}"` : ''} class="lead-row ${r.id === me ? 'me' : ''}">
             <span class="place">${i + 1}</span>
-            <div class="slot-txt"><b>${escapeText(r.name)}${r.id === me ? ' · вы' : ''}</b>
+            <div class="slot-txt"><b class="vip-${r.vip}">${escapeText(r.name)} ${vipTag(r)}${r.id === me ? ' · вы' : ''}</b>
             <small>собрано ${r.built} · выиграно ${r.won} · обменов ${r.trades}</small></div>
             <span class="lead-score">${r.built * 10 + r.won * 5 + r.trades * 3}</span>
-          </div>`).join('')}
+          </button>`).join('')}
         </div>
 
         <div class="stat-grid">
@@ -1521,6 +1614,24 @@
 
   document.addEventListener('click', async (e) => {
     const t = e.target;
+    const action = t.closest('[data-salon],[data-showroom],[data-item],[data-equip],[data-invoice],[data-visit],[data-find-room]');
+    if (action && remote?.shop) {
+      const a=action.dataset;
+      clearTimeout(toastTimer); $('#toast')?.classList.remove('show');
+      try {
+        if ('salon' in a) salon(a.salon || 'car');
+        else if ('showroom' in a) showroom(remote.shop.display,true);
+        else if (a.item) itemDetails(a.item);
+        else if (a.invoice) await purchase(a.invoice,action);
+        else if ('findRoom' in a) showroom((await requestGame('findShowroom',$('#garageSearch').value)).display,false);
+        else if (a.visit) showroom((await requestGame('visit',a.visit)).display,a.visit===me);
+        else if (a.equip) {
+          await play('equip',{sku:a.equip,car:a.mount});
+          render(); showroom(remote.shop.display,true);
+        }
+      } catch (error) { errToast(error); }
+      return;
+    }
 
     const tab = t.closest('.tab');
     if (tab) { go(tab.dataset.tab); return; }
@@ -1830,12 +1941,13 @@
   };
   $('#profileBtn').onclick = () => {
     sheet(`<div class="sheet-head"><span class="tier">ПРОФИЛЬ</span>
-      <h2>${escapeText(snap().name)}</h2></div>
+      <h2 class="vip-${remote?.shop?.display.vip}">${escapeText(snap().name)} ${vipTag(remote?.shop?.display)}</h2></div>
       <div class="feedback-settings">
         <button data-feedback="sound" aria-pressed="${feedback.sound}">Звук</button>
         <button data-feedback="haptic" aria-pressed="${feedback.haptic}">Вибрация</button>
         <button data-feedback="music" aria-pressed="${feedback.music}">Музыка</button>
       </div>
+      ${remote?.shop ? '<button class="cta" data-salon>★ Автосалон</button>' : ''}
       <button id="renameProfile" class="cta ghost" ${prefs().nicknameChanges ? 'disabled' : ''}>Сменить ник</button>
       <button id="replayTutorial" class="cta">Пройти обучение</button>
       <button class="cta ghost" data-close="1">Закрыть</button>`);

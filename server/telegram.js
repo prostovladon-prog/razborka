@@ -83,7 +83,7 @@ function createSender(call) {
   };
 }
 
-async function startBot(token) {
+async function startBot(token, shop) {
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   async function call(method, body = {}) {
     const response = await fetch('https://api.telegram.org/bot' + token + '/' + method, {
@@ -107,10 +107,21 @@ async function startBot(token) {
         if (mode === 'other') return console.warn('Bot: токен другого бота, настройки не изменены');
         if (mode === 'webhook') return console.warn('Bot: описания настроены, /start обслуживает существующий webhook');
         ready = true;
+        shop?.connect(call);
         console.log('Bot: @Razborkaapp — описания настроены, запуск /start');
       }
-      const updates = await call('getUpdates', { offset, timeout: 25, allowed_updates: ['message'] });
+      const updates = await call('getUpdates', { offset, timeout: 25, allowed_updates: ['message','pre_checkout_query'] });
       for (const update of updates) {
+        let handled;
+        try { handled = await shop?.handle(update,call); }
+        catch (error) {
+          if (![400,403].includes(error.code) || update.message?.successful_payment) throw error;
+          handled = true;
+        }
+        if (handled) {
+          offset = update.update_id + 1;
+          continue;
+        }
         const reply = greeting(update.message);
         if (reply && update.message.date >= since) {
           try { await sendWelcome(reply); }
@@ -120,6 +131,7 @@ async function startBot(token) {
       }
     } catch (err) {
       // Never log request URLs or user messages.
+      if ([409,401].includes(err.code)) shop?.connect(null);
       if (err.code === 409) return console.warn('Bot: уже работает другой обработчик Telegram, /start остановлен');
       if (err.code === 401) return console.warn('Bot: Telegram отклонил токен');
       console.warn('Bot: ошибка Telegram', Number(err.code) || 'network');
