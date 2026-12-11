@@ -14,7 +14,7 @@
   --blue:    #8fb8ff;
   --ok:      #58d68d;
   --r:       16px;
-  --nav:     72px;
+  --nav:     84px;
   --safe-top: max(env(safe-area-inset-top, 0px), calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px)));
   --safe-bottom: max(env(safe-area-inset-bottom, 0px), calc(var(--tg-safe-area-inset-bottom, 0px) + var(--tg-content-safe-area-inset-bottom, 0px)));
   --safe-left: max(env(safe-area-inset-left, 0px), calc(var(--tg-safe-area-inset-left, 0px) + var(--tg-content-safe-area-inset-left, 0px)));
@@ -291,8 +291,9 @@ body[data-tab="top"]     .phone::before { background-image: url("assets/bg/bg-to
 
 .car-name {
   margin-top: 4px;
-  font-size: 14px;
-  font-weight: 700;
+  font-size: clamp(15px, 4.2vw, 18px);
+  font-weight: 750;
+  letter-spacing: -.015em;
   line-height: 1.2;
   height: 2.4em;
   display: -webkit-box;
@@ -672,14 +673,14 @@ body[data-tab="top"]     .phone::before { background-image: url("assets/bg/bg-to
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
-  padding: 6px 2px;
+  padding: 4px 1px;
   border-radius: 10px;
-  font-size: 9.5px;
+  font-size: clamp(11px, 3vw, 13px);
   font-weight: 700;
   letter-spacing: .01em;
-  color: #7a828e;
+  color: #a4acb7;
   white-space: nowrap;
   transition: color .15s;
 }
@@ -687,9 +688,11 @@ body[data-tab="top"]     .phone::before { background-image: url("assets/bg/bg-to
   position: relative;
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: clamp(30px, 8.7vw, 36px);
+  height: clamp(30px, 8.7vw, 36px);
 }
+.tab .ic:has(img) b { display: none; }
+.tab.active .ic { filter: drop-shadow(0 1px 6px rgba(242,193,78,.22)); }
 .tab .ic b { font-size: 16px; font-weight: 400; line-height: 1; color: inherit; }
 .tab .ic img {
   position: absolute;
@@ -732,7 +735,6 @@ body[data-tab="top"]     .phone::before { background-image: url("assets/bg/bg-to
   .catalog h1 { font-size: 25px; }
   .grid { gap: 8px; }
   .car-info { padding: 9px 10px 12px; }
-  .car-name { font-size: 13px; }
   .car-meta { font-size: 10.5px; }
   .empty { margin-top: 20px; padding: 22px 16px 18px; }
   .sheet-body { padding-left: 16px; padding-right: 16px; }
@@ -976,6 +978,7 @@ body[data-tab="top"]     .phone::before { background-image: url("assets/bg/bg-to
   font-weight: 800;
   display: grid; place-items: center;
 }
+.badge-dot[hidden] { display: none; }
 
 .page { font-size: 25px; text-transform: uppercase; letter-spacing: -.02em; margin-bottom: 4px; }
 .sect { font-size: 13px; color: var(--muted); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; margin: 22px 2px 10px; }
@@ -1064,12 +1067,12 @@ body[data-tab="top"]     .phone::before { background-image: url("assets/bg/bg-to
 .badge.user { background: rgba(143,184,255,.14); color: var(--blue); }
 .lot-time { font-size: 10.5px; color: var(--muted); white-space: nowrap; }
 .lot-name {
-  margin-top: 5px;
-  font-size: 14px;
-  font-weight: 700;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  margin: 6px 0 2px;
+  font-size: clamp(16px, 4.6vw, 20px);
+  font-weight: 750;
+  letter-spacing: -.02em;
+  line-height: 1.18;
+  overflow-wrap: anywhere;
 }
 .lot-meta { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lot-price { margin-top: auto; display: flex; align-items: baseline; gap: 7px; padding-top: 6px; }

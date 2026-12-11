@@ -97,6 +97,8 @@
       body: JSON.stringify({ action, value }),
       signal: AbortSignal.timeout(5000),
     });
+    if (response.status === 404) throw new Error('На сервере нужна новая версия игры');
+    if (response.status === 401) throw new Error('Открой игру заново через Telegram');
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Сервер временно недоступен');
     remote = data.view;
@@ -1620,7 +1622,10 @@
     let session;
     if (initData) {
       try { session = await requestGame('session'); }
-      catch (error) { toast('Сервер недоступен. Открыта локальная игра, награды бригады отключены'); }
+      catch (error) {
+        const reason = error.name === 'Error' ? error.message : 'Не удалось подключиться к игре';
+        toast(reason + '. Включён локальный режим без наград бригады.');
+      }
     }
     document.body.dataset.tab = ui.tab;
     render();
