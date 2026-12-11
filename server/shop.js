@@ -4,10 +4,6 @@ const catalog = [];
 function group(type, rows) {
   for (const [sku, name, price, extra] of rows) catalog.push({ type, sku, name, price, ...extra });
 }
-group('plate', [
-  ['p1','А123АА 77',250], ['p2','В555ВВ 77',500], ['p3','М777ММ 77',750],
-  ['p4','А001АА 77',1500], ['p5','Е777КХ 77',2500], ['p6','А777АА 777',5000], ['p7','А001АА 001',10000],
-]);
 group('vip', [
   ['silver','Silver',500,{days:30}], ['gold','Gold',1000,{days:30}],
   ['diamond','Diamond',2000,{days:30}], ['legend','Легенда разборки',7500],
@@ -26,7 +22,7 @@ const error = message => { throw new Error(message); };
 function makeShop(game, save, now = Date.now) {
   const db = game.db.shop ||= {orders:{}, charges:{}, displays:{}, tickets:[]};
   let call;
-  const valid = o => o.status === 'paid' && (!o.until || o.until > now());
+  const valid = o => o.status === 'paid' && !!product(o.sku) && (!o.until || o.until > now());
   const key = v => ':' + v;
   function orders() { return Object.values(db.orders); }
   function canBuy(id, p, skip) {
@@ -34,7 +30,6 @@ function makeShop(game, save, now = Date.now) {
     const active = orders().filter(o => o !== skip && o.sku === p.sku &&
       (valid(o) || (o.status === 'checking' && o.expires > now())));
     if (active.some(o => o.id === id)) error('Уже куплено или ожидает оплаты');
-    if (p.type === 'plate' && active.length) error('Номер уже занят');
     if (p.limit && active.length >= p.limit) error('Тираж закончился');
   }
   function display(id) {
@@ -47,10 +42,6 @@ function makeShop(game, save, now = Date.now) {
     }
     const vip = owned.find(o => o.sku === d.vip) || owned.filter(o=>product(o.sku).type==='vip').at(-1);
     const garage = owned.some(o=>o.sku===d.garage) ? d.garage : '';
-    for (const c of cars) {
-      const plate = owned.find(o => d.plates?.[o.sku] === c.key && product(o.sku).type === 'plate');
-      if (plate) c.plate = product(plate.sku).name;
-    }
     return { name:game.user(id).name, cars, garage, vip:vip?.sku, title:product(vip?.sku)?.name,
       featured:cars.find(c=>c.key===d.featured)?.key || cars[0]?.key };
   }
@@ -71,12 +62,7 @@ function makeShop(game, save, now = Date.now) {
     else {
       const p = product(sku);
       if (!p || !orders().some(o=>o.id===id && o.sku===sku && valid(o))) error('Нет покупки');
-      if (p.type==='plate') {
-        d.plates ||= {};
-        for (const k in d.plates) if (d.plates[k]===car) delete d.plates[k];
-        if (car) { d.plates[sku]=car; d.featured=car; }
-        else delete d.plates[sku];
-      } else if (p.type==='car') d.featured='edition-'+sku;
+      if (p.type==='car') d.featured='edition-'+sku;
       else d[p.type]=sku;
     }
     save();

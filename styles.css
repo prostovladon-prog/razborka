@@ -1527,17 +1527,14 @@ body[data-light="dusk"] { --sky:#514965; --horizon:#f09257; --wash:#bb502a19; }
 .salon-art,.salon-preview {display:grid;place-items:center;background:radial-gradient(ellipse at bottom,#41414a,#101218);min-height:88px;border-radius:12px;overflow:hidden}
 .salon-art .car-art,.salon-preview .car-art {width:100%;height:auto;aspect-ratio:1.55;background:transparent}
 .salon-preview {min-height:145px;margin:14px 0}
-.salon-preview .reg-tag,.salon-preview .vip-tag {font-size:22px}
+.salon-preview .vip-tag {font-size:22px}
 .room-shot {display:block;width:100%;height:100%;object-fit:cover}
 .scene-studio {background-image:url(assets/bg/studio.webp)}
 .scene-neon {background-image:url(assets/bg/neon.webp)}
 .scene-museum {background-image:url(assets/bg/museum.webp)}
 .workshop:not(.scene-base) :is(.gate,.lamp){display:none}
-.reg-tag {display:inline-flex;align-items:center;font:bold 14px Arial,sans-serif;background:#faf8ee;color:#121318;padding:2px 5px;box-shadow:0 0 0 1px #191b21,0 0 0 2px white;border-radius:4px;white-space:nowrap;margin:5px}
-.reg-tag small {font-size:.8em;color:inherit;display:inline;border-left:1px solid currentColor;padding-left:4px;margin:0 0 0 4px}
-.workshop .reg-tag,.edition-label {position:absolute;bottom:6px;z-index:4}
-.workshop .reg-tag {right:6px}
-.edition-label {left:6px;max-width:55%;font-size:10px;background:#08090cd9;border-radius:6px;padding:5px;color:var(--acc)}
+.edition-label {position:absolute;bottom:6px;z-index:4}
+.edition-label {left:6px;max-width:95%;font-size:10px;background:#08090cd9;border-radius:6px;padding:5px;color:var(--acc)}
 .vip-tag {display:inline-block;vertical-align:middle;font-size:11px;font-weight:900;text-transform:uppercase;letter-spacing:.05em;padding:4px 7px;border:1px solid currentColor;border-radius:7px;background:#11151d;text-align:center}
 .vip-silver {color:#dae3f1}.vip-gold {color:#ffd36b}.vip-diamond {color:#79edff;text-shadow:0 0 10px #46c9ef77}.vip-legend {color:#ffab66;text-shadow:0 0 10px #ff893355}
 .finish-e36 .car-photo {filter:hue-rotate(25deg) saturate(1.45)}
@@ -1548,7 +1545,6 @@ body[data-light="dusk"] { --sky:#514965; --horizon:#f09257; --wash:#bb502a19; }
 
 .workshop:not(.scene-base) {background-position:center;background-size:cover}
 .salon-preview .room-shot {aspect-ratio:2.15}
-.salon-art .reg-tag {font-size:clamp(11px,3.5vw,16px)}
 .salon-art .vip-tag {overflow-wrap:anywhere;max-width:100%}
 .salon-head h2 {font-size:21px}
 @media(max-width:360px){.salon-tabs button{font-size:12px;padding-inline:3px}.salon-item{gap:9px;font-size:14px}}

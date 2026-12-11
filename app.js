@@ -193,7 +193,6 @@
     return `<div class="workshop finish-${exhibit?.edition?exhibit.model:'base'} scene-${display?.garage || 'base'}">
       <div class="gate"><i></i></div><div class="lamp"></div>
       ${car ? carArt(car.modelId, 'display-car') : ''}
-      ${exhibit?.plate ? plateTag(exhibit.plate) : ''}
       ${exhibit?.edition ? `<span class="edition-label">${exhibit.edition}${exhibit.serial ? ' №'+exhibit.serial : ''}</span>` : ''}
       ${engine ? '<i class="exhaust"></i>' : ''}
       ${Array.from({length:10}, (_,i)=>`<i class="dust" style="left:${(i*37+7)%100}%;top:${(i*23+17)%94}%;animation-delay:-${i*1.7}s"></i>`).join('')}
@@ -1363,17 +1362,14 @@
   }
 
   /* ── топ ──────────────────────────────────────────── */
-  const salonTabs = {plate:'Номера',vip:'VIP',garage:'Гаражи',car:'Авто'};
-  const plateTag = name => `<span class="reg-tag">${name.split(' ')[0]}<small>${name.split(' ')[1]}</small></span>`;
+  const salonTabs = {vip:'VIP',garage:'Гаражи',car:'Авто'};
   const vipTag = d => d?.title ? `<span class="vip-tag vip-${d.vip}">${d.title}</span>` : '';
   function productArt(p) {
-    if (p.type === 'plate') return plateTag(p.name);
     if (p.type === 'vip') return vipTag({title:p.name,vip:p.sku});
     if (p.type === 'garage') return `<img class="room-shot" src="assets/bg/${p.sku}.webp" alt="">`;
     return carArt(p.sku,'thumb',true);
   }
   function itemInfo(p) {
-    if (p.type === 'plate') return 'Один на сервер. Переносится между твоими машинами на витрине.';
     if (p.type === 'garage') return 'Постоянный интерьер твоего гаража и публичной витрины.';
     if (p.type === 'vip') return 'Знак и цвет имени в профиле, рейтинге и гараже. ' +
       (p.days ? '30 дней, без автопродления.' : 'Бессрочно.');
@@ -1388,7 +1384,7 @@
       ${!ready?'<p class="fine">Оплата пока недоступна. Можно посмотреть коллекцию.</p>':''}
       ${items.filter(p=>p.type===type).map(p=>`<button class="salon-item" data-item="${p.sku}">
         <span class="salon-art finish-${p.sku}">${productArt(p)}</span>
-        <span><strong>${p.name}</strong><small>${p.until?'До '+new Date(p.until).toLocaleDateString('ru-RU'):p.days?'30 дней':p.limit?'Серия · 100 шт.':p.type==='plate'?'Единственный экземпляр':'Бессрочно'}</small>
+        <span><strong>${p.name}</strong><small>${p.until?'До '+new Date(p.until).toLocaleDateString('ru-RU'):p.days?'30 дней':p.limit?'Серия · 100 шт.':'Бессрочно'}</small>
         <b>${p.owned?'В коллекции ›':p.unavailable?'Занято':fmt(p.price)+' ★'}</b></span></button>`).join('')}
       ${type==='garage'?'<button class="cta ghost" data-equip="standard">Вернуть обычный гараж</button>':''}
       <button class="cta ghost" data-showroom>Моя витрина</button>`);
@@ -1396,14 +1392,10 @@
   }
   function itemDetails(sku) {
     const p=remote.shop.items.find(item=>item.sku===sku);
-    const cars=remote.shop.display.cars;
-    const plate=p.type==='plate';
     sheet(`<div class="salon-head"><button data-salon="${p.type}">‹ Назад</button><button data-close>Закрыть</button></div>
       <div class="salon-preview finish-${sku}">${productArt(p)}</div>
       <h2>${p.name}</h2><p class="salon-info">${itemInfo(p)}</p>
-      ${p.owned ? (plate ? cars.map(c=>`<button class="cta ghost" data-equip="${sku}" data-mount="${c.key}">${c.edition || D.modelById(c.model).name} · ${c.plate || 'Установить'}</button>`).join('') +
-        (cars.length?'<button class="cta ghost" data-equip="'+sku+'">Снять номер</button>':'<p>Сначала получи машину.</p>') :
-        `<button class="cta" data-equip="${sku}">Выбрать</button>`) :
+      ${p.owned ? `<button class="cta" data-equip="${sku}">Выбрать</button>` :
         `<p class="fine">Покупка привязана к аккаунту. Перепродажа недоступна. Помощь и возвраты — /paysupport в боте.</p>
         <button class="cta" data-invoice="${sku}" ${p.unavailable || !remote.shop.ready?'disabled':''}>${p.unavailable?'Занято':remote.shop.ready?'Купить за '+fmt(p.price)+' ★':'Оплата недоступна'}</button>`}
     `);
@@ -1415,7 +1407,7 @@
       <h3>Витрина · ${d.cars.length}</h3>
       ${d.cars.map(c=>`<div class="car-row"><div class="finish-${c.edition?c.model:'base'}">${carArt(c.model,'thumb')}</div>
         <div class="slot-txt"><b>${c.edition || D.modelById(c.model).brand+' '+D.modelById(c.model).name}</b>
-        ${c.plate?plateTag(c.plate):''}${c.serial?'<small>Экземпляр №'+c.serial+'</small>':''}
+        ${c.serial?'<small>Экземпляр №'+c.serial+'</small>':''}
         ${own?`<button class="mini gold" data-equip="feature" data-mount="${c.key}">${d.featured===c.key?'На обложке':'На обложку'}</button>`:''}</div></div>`).join('') || '<p>В гараже пока нет машин.</p>'}
       ${own?'<button class="cta" data-salon>Автосалон</button>':''}`);
     $('#sheetBody').scrollTop=0;
