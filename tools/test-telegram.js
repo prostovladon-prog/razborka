@@ -1,0 +1,30 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { greeting, configure } = require('../server/telegram.js');
+const msg = { chat: { id: 55, type: 'private' }, text: '/start' };
+const reply = greeting(msg);
+assert.equal(reply.chat_id,55);
+assert.match(reply.reply_markup.inline_keyboard[0][0].web_app.url,/^https:\/\/razborka\./);
+assert.equal(greeting({...msg,text:'/start@Razborkaapp R123'}).reply_markup.inline_keyboard[0][0].url,'https://t.me/Razborkaapp?startapp=R123');
+assert(!greeting({...msg,chat:{type:'group'}}));
+assert(!greeting({...msg,text:'/start@anotherbot'}));
+assert(!greeting({...msg,text:'привет'}));
+(async () => {
+  const calls=[];
+  let username='other',url='';
+  const mock=async (method,data)=>{
+    calls.push([method,data]);
+    return {username,url};
+  };
+  assert.equal(await configure(mock),'other');
+  assert.equal(calls.length,1);
+  username='Razborkaapp';
+  assert.equal(await configure(mock),'poll');
+  const writes=calls.filter(([m])=>m.startsWith('set'));
+  assert.equal(writes.length,4);
+  for(const [,body] of writes) assert((body.description || body.short_description).length <= (body.description ? 512 : 120));
+  url='https://example.org/hook';
+  assert.equal(await configure(mock),'webhook');
+  assert(!calls.some(([m])=>m==='deleteWebhook'));
+  console.log('Telegram welcome and bot profile checks passed');
+})().catch(err=>{console.error(err);process.exitCode=1;});

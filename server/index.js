@@ -323,5 +323,8 @@ const srv = http.createServer(async (req, res) => {
 });
 
 srv.listen(PORT, () => {
+  if (BOT_TOKEN && !DEV && process.env.TELEGRAM_WELCOME !== '0') {
+    void require('./telegram.js').startBot(BOT_TOKEN);
+  }
   console.log(`РАЗБОРКА: http://localhost:${PORT} · models: ${D.MODELS.length} · dev: ${DEV}`);
 });
