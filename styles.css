@@ -1360,3 +1360,30 @@ body[data-tab="top"]     .phone::before { background-image: url("assets/bg/bg-to
   .page { font-size: 22px; }
 }
 
+
+/* Touch controls */
+html, body, button, input, select, textarea, dialog { touch-action: pan-x pan-y; }
+@media (pointer: coarse) {
+  body :is(input, select, textarea):not([type="checkbox"]) { font-size: 16px; }
+}
+.feedback-settings { display: flex; gap: 8px; margin: 16px 0; }
+.feedback-settings button {
+  flex: 1; min-height: 46px; border-radius: 13px; background: var(--panel3);
+  color: var(--muted); font-size: 14px; font-weight: 650;
+}
+.feedback-settings button::before {
+  content: ''; display: inline-block; width: 7px; height: 7px;
+  margin: 0 8px 2px 0; border-radius: 50%; background: currentColor;
+}
+.feedback-settings button[aria-pressed="true"] {
+  color: var(--acc); background: rgba(242,193,78,.11);
+}
+.feedback-settings button[aria-pressed="true"]::before { box-shadow: 0 0 8px #f2c14e85; }
+@media (prefers-reduced-motion: no-preference) {
+  button:enabled:active { scale: .97; filter: brightness(1.14); }
+  .tab.active::before {
+    content: ''; position: absolute; top: 0; left: 26%; right: 26%; height: 2px;
+    border-radius: 3px; background: var(--acc); box-shadow: 0 2px 12px #f2c14e80;
+  }
+  .tab { position: relative; }
+}

@@ -1276,6 +1276,70 @@
   }
 
   /* ── события ──────────────────────────────────────── */
+  // Keep one-finger scrolling, including inside sheets and dialogs.
+  const captureTouch = { capture: true, passive: false };
+  for (const type of ['gesturestart', 'gesturechange']) {
+    document.addEventListener(type, e => e.preventDefault(), captureTouch);
+  }
+  document.addEventListener('touchmove', e => {
+    if (e.touches.length > 1 && e.cancelable) e.preventDefault();
+  }, captureTouch);
+  document.addEventListener('wheel', e => {
+    if (e.ctrlKey && e.cancelable) e.preventDefault();
+  }, captureTouch);
+
+  const feedback = { sound: true, haptic: true };
+  for (const key of Object.keys(feedback)) {
+    try { feedback[key] = localStorage.getItem('razborka:' + key) !== 'off'; } catch {}
+  }
+  let audio, clickBuffer;
+  function playClick() {
+    const Context = window.AudioContext || window.webkitAudioContext;
+    if (!Context) return;
+    audio ||= new Context();
+    if (audio.state !== 'running') audio.resume().catch(() => {});
+    if (!clickBuffer) {
+      // Short damped mechanical click, generated once on the first tap.
+      clickBuffer = audio.createBuffer(1, Math.ceil(audio.sampleRate * .045), audio.sampleRate);
+      const samples = clickBuffer.getChannelData(0);
+      let smooth = 0;
+      for (let i = 0; i < samples.length; i++) {
+        const t = i / audio.sampleRate;
+        smooth += .32 * (Math.random() * 2 - 1 - smooth);
+        samples[i] = .34 * smooth * Math.min(1, t * 2200) * Math.exp(-145 * t);
+      }
+    }
+    const source = audio.createBufferSource();
+    source.buffer = clickBuffer;
+    source.connect(audio.destination);
+    source.start();
+  }
+  function vibrateTap() {
+    const tg = window.Telegram?.WebApp;
+    if (tg?.HapticFeedback && tg.isVersionAtLeast?.('6.1')) {
+      tg.HapticFeedback.impactOccurred('light');
+    } else navigator.vibrate?.(10);
+  }
+  document.addEventListener('click', e => {
+    const button = e.target.closest('button, [role="button"], input[type="checkbox"], select');
+    if (!button || button.matches(':disabled, [aria-disabled="true"]')) return;
+    const key = button.dataset.feedback;
+    if (Object.hasOwn(feedback, key)) {
+      feedback[key] = !feedback[key];
+      button.setAttribute('aria-pressed', String(feedback[key]));
+      try { localStorage.setItem('razborka:' + key, feedback[key] ? 'on' : 'off'); } catch {}
+    }
+    if (!e.isTrusted) return;
+    if (feedback.sound) { try { playClick(); } catch {} }
+    if (feedback.haptic) { try { vibrateTap(); } catch {} }
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const icon = button.querySelector('.ic');
+    if (icon) icon.animate?.([{transform:'scale(.86)'},{transform:'translateY(-3px) scale(1.12)'},{transform:'none'}], 260);
+    if (button.matches('.tab:not(.active)')) {
+      $('#view').animate?.([{opacity:.72, transform:'translateY(5px)'},{opacity:1, transform:'none'}], {duration:190,easing:'ease-out'});
+    }
+  }, true);
+
   document.addEventListener('click', async (e) => {
     const t = e.target;
 
@@ -1527,6 +1591,10 @@
   $('#profileBtn').onclick = () => {
     sheet(`<div class="sheet-head"><span class="tier">ПРОФИЛЬ</span>
       <h2>${escapeText(snap().name)}</h2></div>
+      <div class="feedback-settings">
+        <button data-feedback="sound" aria-pressed="${feedback.sound}">Звук</button>
+        <button data-feedback="haptic" aria-pressed="${feedback.haptic}">Вибрация</button>
+      </div>
       <button id="renameProfile" class="cta ghost" ${prefs().nicknameChanges ? 'disabled' : ''}>Сменить ник</button>
       <button id="replayTutorial" class="cta">Пройти обучение</button>
       <button class="cta ghost" data-close="1">Закрыть</button>`);
