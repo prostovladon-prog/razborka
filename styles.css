@@ -42,9 +42,11 @@ h1, h2 { margin: 0; font-weight: 800; letter-spacing: -.02em; }
 .phone {
   position: relative;
   width: 100%;
-  min-height: 100vh;
-  min-height: 100dvh;
-  padding-bottom: calc(var(--nav) + var(--safe-bottom) + 24px);
+  height: 100vh;
+  height: 100dvh;
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  grid-template-rows: auto minmax(0,1fr) auto;
   background:
     radial-gradient(120% 60% at 50% -10%, rgba(242,193,78,.09), transparent 60%),
     radial-gradient(90% 50% at 90% 110%, rgba(255,107,61,.06), transparent 60%),
@@ -126,6 +128,16 @@ body[data-tab="top"]     .phone::before { background-image: url("assets/bg/bg-to
 .coin img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 
 /* ── каталог ────────────────────────────────────────── */
+.view {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+  scroll-padding-block: 10px;
+  mask-image: linear-gradient(black calc(100% - 10px),transparent);
+  -webkit-mask-image: linear-gradient(black calc(100% - 10px),transparent);
+}
+.view::-webkit-scrollbar { display: none; }
 .view { position: relative; z-index: 1; padding: 4px calc(16px + var(--safe-right)) 8px calc(16px + var(--safe-left)); }
 
 .catalog h1 {
@@ -656,8 +668,7 @@ body[data-tab="top"]     .phone::before { background-image: url("assets/bg/bg-to
 
 /* ── нижняя навигация ───────────────────────────────── */
 .tabbar {
-  position: fixed;
-  inset: auto 0 0;
+  position: relative;
   z-index: 40;
   display: grid;
   grid-template-columns: repeat(5, 1fr);
@@ -1038,7 +1049,7 @@ body[data-tab="top"]     .phone::before { background-image: url("assets/bg/bg-to
 .select:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 
 /* карточка лота */
-.lot-list { display: grid; gap: 10px; }
+.lot-list { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; }
 .lot-card {
   display: grid;
   grid-template-columns: 104px 1fr;
@@ -1214,14 +1225,28 @@ body[data-tab="top"]     .phone::before { background-image: url("assets/bg/bg-to
 
 /* рынок деталей */
 .part-row {
-  display: flex; align-items: center; gap: 11px;
+  display: grid; grid-template-columns: 34px minmax(0,1fr) auto;
+  min-width: 0; align-items: center; gap: 10px;
   padding: 11px 12px;
   border-radius: 14px;
   background: var(--panel);
 }
 .part-row .slot-ic { width: 34px; height: 34px; }
 .part-buy { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: 0 0 auto; }
-.part-buy b { font-size: 12px; color: var(--acc); }
+.part-buy b { font-size: 14px; color: var(--acc); font-variant-numeric: tabular-nums; }
+.part-buy {max-width: 104px; text-align:right; overflow-wrap:anywhere;}
+.part-buy .mini {min-height:36px; min-width:76px;}
+.part-row .slot-txt :is(b,small) {white-space:normal; overflow-wrap:anywhere; line-height:1.32;}
+.part-row .slot-txt small {margin-top:4px;}
+#marketBody [data-player-trade] {margin: 0 0 10px;}
+#marketBody .filters {flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; padding-bottom:8px;}
+#marketBody .filters::-webkit-scrollbar {display:none;}
+@media(max-width:360px){
+  .part-row {gap:7px;padding:10px 8px;grid-template-columns:28px minmax(0,1fr) auto;}
+  .part-row .slot-ic {width:28px;height:28px;}
+  .part-buy .mini {min-width:64px;padding-inline:8px;}
+  .part-buy b {font-size:12px;}
+}
 .bad { color: var(--acc2) !important; }
 
 /* обмен */
@@ -1423,19 +1448,21 @@ body[data-light="night"] { --sky:#0a1326; --horizon:#304569; --wash:#284ea327; }
 body[data-light="dusk"] { --sky:#514965; --horizon:#f09257; --wash:#bb502a19; }
 .phone::after { content:''; position:fixed; inset:0; pointer-events:none; background:radial-gradient(ellipse at 75% 6%,var(--wash),transparent 66%); }
 .workshop {
-  height:158px; position:relative; isolation:isolate; overflow:hidden; border-radius:18px; margin:12px 0;
+  height:clamp(158px,48vw,210px); position:relative; isolation:isolate; overflow:hidden; border-radius:18px; margin:12px 0;
   background:linear-gradient(0deg,#08090ac9,transparent 60%),url(assets/bg/bg-garage.png) center 59%/cover;
 }
-.gate { position:absolute; inset:10% 7% 25% 56%; overflow:hidden; background:linear-gradient(var(--sky),var(--horizon)); box-shadow:0 0 0 5px #11141a,0 0 0 7px #3f4141,0 0 30px #9fcdff38; }
-.gate::before { content:''; position:absolute; inset:0; background:linear-gradient(#0b19382b,#0512269e),url(assets/bg/bg-delivery.png) center 55%/cover; opacity:.82; }
+.gate {position:absolute;inset:0;overflow:hidden;opacity:.32;
+  mask-image:linear-gradient(110deg,transparent 58%,black 100%);
+  -webkit-mask-image:linear-gradient(110deg,transparent 58%,black 100%);
+  background:linear-gradient(transparent,var(--sky) 1%,transparent 90%);}
 .gate i { position:absolute; inset:-60px -30px; transform:skew(-13deg); background:linear-gradient(#fff0,#daf3ff99 29%,transparent 30%) 0 0/1px 31px repeat-y; box-shadow:7px 8px #ffffff08; width:100%; }
 .gate i::after {content:'';position:absolute;inset:0;background:repeating-linear-gradient(90deg,#def6ff99 0 1px,transparent 1px 13px); mask-image:repeating-linear-gradient(174deg,transparent 0 19px,#000 20px 26px,transparent 27px 46px);}
-.lamp {position:absolute;left:10%;top:10%;height:3px;width:31%;border-radius:4px;background:#fff3c6;box-shadow:0 0 10px 3px #ffbd56ad,0 20px 40px 18px #ffae4044;}
+.lamp {position:absolute;left:30%;top:7%;height:2px;width:40%;border-radius:4px;background:#fff3c6;box-shadow:0 0 10px 3px #ffbd56ad,0 20px 40px 18px #ffae4044;}
 .dust,.exhaust {position:absolute;pointer-events:none;}
 .dust {height:2px;width:2px;border-radius:50%;background:#ffe5ab;box-shadow:0 0 4px #fbc35b;opacity:.4;}
-.display-car {position:absolute;bottom:0;left:4%;width:65%;height:95%;background:transparent;}
-.display-car .car-photo {padding:0;transform:none;}
-.exhaust {left:60%;bottom:25%;width:50px;height:22px;background:radial-gradient(ellipse,#c2d2df75,transparent 68%);opacity:0;}
+.display-car {position:absolute;bottom:-9%;left:6%;width:88%;height:117%;background:transparent;}
+.display-car .car-photo {padding:0;transform:none;filter:drop-shadow(0 9px 5px #000b);}
+.exhaust {left:78%;bottom:25%;width:50px;height:22px;background:radial-gradient(ellipse,#c2d2df75,transparent 68%);opacity:0;}
 .paint-light {position:absolute;inset:0 8px;pointer-events:none;z-index:3; -webkit-mask:var(--cutout) center/contain no-repeat;mask:var(--cutout) center/contain no-repeat;}
 .big .paint-light {inset:4px 8px}
 .display-car .paint-light {inset:0}

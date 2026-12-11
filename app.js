@@ -319,7 +319,7 @@
     document.body.dataset.tab = tab;
     document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tab));
     render();
-    window.scrollTo(0, 0);
+    $('#view').scrollTop = 0;
   }
 
   function render() {
@@ -876,7 +876,7 @@
             ${carArt(c.modelId, 'thumb')}
             <div class="slot-txt">
               <b>${c.model.brand} ${c.model.name}</b>
-              ${rarity(c.model)}
+              ${rarity(D.modelById(c.modelId))}
               <small>${c.status === 'built' ? 'собран' : c.status === 'auction' ? 'на торгах' : c.status === 'exchange' ? 'в обмене' : 'в работе'} · ${c.filled}/${c.total} · ${fmt(c.value)} ₽</small>
               <div class="bar sm"><i style="width:${c.progress}%"></i></div>
             </div>
@@ -1218,6 +1218,7 @@
   }
 
   function renderParts() {
+    const offset = $('#marketBody .filters')?.scrollLeft || 0;
     const s = snap();
     const model = ui.activeCar ? (s.cars.find(c => c.id === ui.activeCar) || {}).modelId : null;
     const m = model ? D.modelById(model) : null;
@@ -1240,7 +1241,7 @@
           return `<div class="part-row">
             <span class="slot-ic">${partIcon(p.slot)}</span>
             <div class="slot-txt">
-              <b>${p.name}</b>
+              <b>${p.name.replace(/\s*\((рабочая|идеал)\)$/i, '')}</b>
               <small>${p.slotName} · ${p.quality === 2 ? 'идеал' : 'рабочая'} · ${p.isSystem ? 'Разборка' : escapeText(p.sellerName)}</small>
               ${fits === false ? `<small class="bad">не подходит для ${m.name}</small>` : ''}
             </div>
@@ -1251,6 +1252,7 @@
           </div>`;
         }).join('')}
       </div>`;
+    $('#marketBody .filters').scrollLeft = offset;
   }
 
   function renderExchange() {
