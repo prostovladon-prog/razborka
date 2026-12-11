@@ -60,6 +60,13 @@
     const lot = (id) => db.lots[id];
     const offer = (id) => db.offers[id];
 
+    function uniqueCode() {
+      let code;
+      do { code = 'R' + Math.random().toString(36).slice(2, 11).toUpperCase(); }
+      while (findUserByRef(code));
+      return code;
+    }
+
     function ensureUser(id, name) {
       if (!db.users[id]) {
         db.users[id] = {
@@ -70,7 +77,7 @@
           watch: [], stats: { won: 0, built: 0, trades: 0, spent: 0, earned: 0 },
           createdAt: now(),
         };
-        db.users[id].refCode = 'R' + Math.random().toString(36).slice(2, 7).toUpperCase();
+        db.users[id].refCode = uniqueCode();
       }
       return db.users[id];
     }
@@ -787,7 +794,21 @@
     };
 
     /* ── бригада (рефералка) ─────────────────────────── */
-    const REF = { welcome: 15000, reward: 5000, milestones: [3, 5, 10], bonusPerFriend: 0.02, bonusMax: 0.2 };
+    // Immediate code redemption keeps its old rates. Verified first builds pay more.
+    const REF = { welcome: opts.deferReferralRewards ? 30000 : 15000,
+      reward: opts.deferReferralRewards ? 50000 : 5000, milestones: [3, 5, 10],
+      payouts: {3: 50000, 5: 100000, 10: 350000}, bonusPerFriend: 0.02, bonusMax: 0.2 };
+    const channelReward = 25000;
+    api.creditSubscription = function (id) {
+      const u = user(id);
+      if (!u || u.channelClaimedAt != null) fail('claimed', 'Бонус за подписку уже получен');
+      u.channelClaimedAt = now();
+      u.balance += channelReward;
+      u.stats.earned += channelReward;
+      ledger(id, 'channel', channelReward, null, 'Подписка на канал');
+      notify(id, 'channel', 'Подписка подтверждена', '+25 000 ₽ за подписку на канал', null);
+      return {reward:channelReward};
+    };
 
     function findUserByRef(code) {
       const normalized = String(code || '').trim().toUpperCase();
@@ -804,9 +825,12 @@
       const friends = (u.friends || []).map(id => user(id)).filter(Boolean)
         .map(f => ({ id: f.id, name: f.name, since: f.joinedAt }));
       return {
+        channel: { claimed: u.channelClaimedAt != null, reward: channelReward },
+        awaitingBuild: !!db.referrals[userId] && db.referrals[userId].qualifiedAt == null,
+        milestones: REF.milestones.map(count => ({count, amount:REF.payouts[count], done:!!u.refMilestones['m'+count]})),
         code: u.refCode,
-        link: `https://t.me/${opts.botUsername || 'razborka_bot'}?startapp=${u.refCode}`,
-        botLink: `https://t.me/${opts.botUsername || 'razborka_bot'}?start=${u.refCode}`,
+        link: `https://t.me/${opts.botUsername || 'Razborkaapp'}?startapp=${u.refCode}`,
+        botLink: `https://t.me/${opts.botUsername || 'Razborkaapp'}?start=${u.refCode}`,
         pending: Object.values(db.referrals).filter(r => r.inviterId === userId && r.qualifiedAt == null)
           .map(r => ({ id: r.inviteeId, name: user(r.inviteeId)?.name || 'Игрок' })),
         count: friends.length,
@@ -843,6 +867,7 @@
         const userId = u.id;
         record.qualifiedAt = now();
         u.balance += REF.welcome;
+        u.stats.earned += REF.welcome;
         ledger(userId, 'ref_welcome', REF.welcome, inviter.id, 'Бонус за приглашение');
 
         inviter.balance += REF.reward;
@@ -853,27 +878,21 @@
         notify(inviter.id, 'friend', 'Новый в бригаде',
           `${u.name} присоединился по вашему коду. +${REF.reward.toLocaleString('ru-RU')} ₽.`, userId);
         notify(userId, 'ref', 'Добро пожаловать в бригаду',
-          `+${REF.welcome.toLocaleString('ru-RU')} ₽ на старт.`, inviter.id);
+          `+${REF.welcome.toLocaleString('ru-RU')} ₽ за первую сборку.`, inviter.id);
 
         // вехи бригады
         const count = inviter.friends.length;
         inviter.refMilestones = inviter.refMilestones || {};
-        if (count === 3 && !inviter.refMilestones.m3) {
-          inviter.refMilestones.m3 = true;
-          inviter.balance += 50000;
-          ledger(inviter.id, 'ref_milestone', 50000, null, 'Веха: 3 друга');
-          notify(inviter.id, 'friend', 'Бригада растёт', '3 друга: +50 000 ₽.', null);
-        }
-        if (count === 5 && !inviter.refMilestones.m5) {
-          inviter.refMilestones.m5 = true;
-          inviter.balance += 100000;
-          ledger(inviter.id, 'ref_milestone', 100000, null, 'Веха: 5 друзей');
-          notify(inviter.id, 'friend', 'Бригада растёт', '5 друзей: +100 000 ₽.', null);
-        }
-        if (count === 10 && !inviter.refMilestones.m10) {
-          inviter.refMilestones.m10 = true;
-          inviter.title = 'БРИГАДИР';
-          notify(inviter.id, 'friend', 'Звание: БРИГАДИР', '10 человек в бригаде.', null);
+        const amount = REF.payouts[count];
+        const flag = 'm' + count;
+        if (amount && !inviter.refMilestones[flag]) {
+          inviter.refMilestones[flag] = true;
+          if (count === 10) inviter.title = 'БРИГАДИР';
+          inviter.balance += amount;
+          inviter.stats.earned += amount;
+          ledger(inviter.id, 'ref_milestone', amount, null, 'Бригада: ' + count);
+          notify(inviter.id, 'friend', count === 10 ? 'Звание: БРИГАДИР' : 'Бригада растёт',
+            `Активных друзей: ${count}. +${amount.toLocaleString('ru-RU')} ₽.`, null);
         }
 
         return { ok: true, inviter: inviter.name, welcome: REF.welcome, bonus: Math.min(REF.bonusMax, count * REF.bonusPerFriend) };
@@ -1341,7 +1360,7 @@
         if (u.scrap == null) u.scrap = 0;
         if (!Array.isArray(u.friends)) u.friends = [];
         if (!u.refMilestones) u.refMilestones = {};
-        if (!u.refCode) u.refCode = 'R' + Math.random().toString(36).slice(2, 7).toUpperCase();
+        if (!u.refCode) u.refCode = uniqueCode();
         if (!u.stats) u.stats = { won: 0, built: 0, trades: 0, spent: 0, earned: 0 };
       });
       if (!db.config) db.config = Object.assign({}, CONFIG);

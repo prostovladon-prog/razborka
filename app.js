@@ -582,6 +582,8 @@
       <section class="delivery">
         <h1 class="page">Привоз</h1>
         ${mechanic(garageTips(s, dream)[0], true)}
+        ${remote ? `<button class="crew-entry" data-crew><img src="assets/ui/badge-gift.png" width="30" height="30" alt="">
+          <span>Задания и бригада</span><b>${s.invite.channel.claimed ? 'Пригласить' : '+'+fmt(s.invite.channel.reward)+' ₽'} ›</b></button>` : ''}
 
         <div class="delivery-top">
           <button class="dream-chip" data-goto="catalog">
@@ -830,6 +832,33 @@
   }
 
   /* ── гараж ────────────────────────────────────────── */
+  function crewPanel(invite) {
+    if (!remote) return '<div class="ref-card">Открой игру в Telegram, чтобы получать награды за друзей и подписку.</div>';
+    const {channel, rewards, milestones, count, pending, friends} = invite;
+    const total = milestones.reduce((sum,m) => sum+m.amount, 10*rewards.reward);
+    return `<section id="crew">
+      <h3 class="sect">Задания</h3>
+      <div class="ref-card channel-task">
+        <div class="crew-head"><strong>Канал игры</strong><b>+${fmt(channel.reward)} ₽</b></div>
+        <p class="ref-line">${channel.claimed ? '✓ Награда за подписку получена' : 'Подпишись на канал, вернись в игру и проверь подписку. Бонус выдаётся один раз.'}</p>
+        <div class="crew-actions"><button class="mini" data-channel>Открыть канал</button>
+          ${channel.claimed ? '' : '<button class="mini gold" data-subscribe>Проверить</button>'}</div>
+      </div>
+      <h3 class="sect">Моя бригада · ${count}</h3>
+      <div class="ref-card crew-card">
+        ${invite.awaitingBuild ? `<p class="welcome-task">Собери первую машину и получи +${fmt(rewards.welcome)} ₽ по приглашению.</p>` : ''}
+        <div class="crew-total">${fmt(total)} ₽</div>
+        <strong>За первые 10 активных друзей</strong>
+        <p class="ref-line">Друг впервые заходит по твоей ссылке и собирает первую машину. Тебе +${fmt(rewards.reward)} ₽, ему +${fmt(rewards.welcome)} ₽. Бонусы за этапы входят в общую сумму.</p>
+        <div class="crew-track">${Array.from({length:10},(_,i)=>`<i class="${i<count?'done':''}"></i>`).join('')}</div>
+        ${milestones.map(m=>`<div class="crew-step ${m.done?'done':''}"><span>${m.done?'✓ ':''}${m.count} ${m.count===3?'друга':'друзей'}${m.count===10?' · Бригадир':''}</span><b>+${fmt(m.amount)} ₽</b></div>`).join('')}
+        <p class="ref-line">Сейчас +${Math.round(invite.bonus*100)}% к продажам. Каждый активный друг даёт +2%, максимум +20%.</p>
+        <div class="crew-actions"><button class="mini gold" data-share>Пригласить</button><button class="mini" data-copy-invite>Копировать ссылку</button></div>
+        ${pending.length ? `<p class="ref-line">Ждём сборку (${pending.length}): ${pending.slice(0,10).map(f=>escapeText(f.name)).join(', ')}</p>` : ''}
+        ${friends.length ? `<div class="ref-friends">${friends.slice(-10).map(f=>`<span class="pill">${escapeText(f.name)}</span>`).join('')}</div>` : ''}
+      </div></section>`;
+  }
+
   function renderGarage() {
     const s = snap();
     const orders = s.orders;
@@ -851,24 +880,7 @@
           <button class="mini gold" data-scrap="1" ${s.scrap ? '' : 'disabled'}>Сдать</button>
         </div>
 
-        <h3 class="sect">Бригада · ${s.invite.count}</h3>
-        <div class="ref-card">
-          <div class="ref-top">
-            <b>${s.invite.code}</b>
-            <button class="mini gold" data-share="1" ${remote ? '' : 'disabled'}>Пригласить</button>
-          </div>
-          <p class="ref-line">
-            +${Math.round(s.invite.bonus * 100)}% к продажам ·
-            ${s.invite.next ? `веха ${s.invite.next}: ещё ${s.invite.next - s.invite.count}` : 'все вехи взяты'}
-          </p>
-          ${s.invite.friends.length ? `<div class="ref-friends">
-            ${s.invite.friends.map(f => `<span class="pill">${escapeText(f.name)}</span>`).join('')}
-          </div>` : ''}
-          ${s.invite.pending.length ? `<p class="ref-line">Ждут первой сборки: ${s.invite.pending.map(f => escapeText(f.name)).join(', ')}</p>` : ''}
-          <p class="ref-line">${remote
-            ? 'После первой сборки: другу 15 000 ₽, тебе 5 000 ₽. Вехи: 3 друга — 50 000 ₽, 5 — 100 000 ₽, 10 — звание «БРИГАДИР».'
-            : 'Открой игру в Telegram, чтобы приглашать друзей и получать награды.'}</p>
-        </div>
+        ${crewPanel(s.invite)}
 
         <h3 class="sect">Машины</h3>
         ${s.cars.length ? s.cars.map(c => `
@@ -1617,11 +1629,43 @@
       return;
     }
 
+    if (t.closest('[data-crew]')) {
+      go('garage');
+      $('#crew')?.scrollIntoView({block:'start'});
+      return;
+    }
+    if (t.closest('[data-channel]')) {
+      const link = 'https://t.me/Razborkaappchanel';
+      const tg = window.Telegram?.WebApp;
+      if (tg?.openTelegramLink) tg.openTelegramLink(link);
+      else window.open(link,'_blank','noopener');
+      return;
+    }
+    const checkSub = t.closest('[data-subscribe]');
+    if (checkSub && remote) {
+      checkSub.disabled = true;
+      checkSub.textContent = 'Проверяем…';
+      try {
+        const result = await play('claimSubscription');
+        if (checkSub.isConnected) reward(checkSub,result.reward);
+        render();
+        toast('Подписка подтверждена · +' + fmt(result.reward) + ' ₽');
+      } catch (error) { errToast(error); }
+      finally { checkSub.disabled = false; checkSub.textContent = 'Проверить'; }
+      return;
+    }
+    if (t.closest('[data-copy-invite]') && remote) {
+      const link = snap().invite.link;
+      try { await navigator.clipboard.writeText(link); toast('Ссылка скопирована'); }
+      catch { sheet(`<h2>Твоя ссылка</h2><div class="bid-input"><input readonly value="${escapeText(link)}"></div><button class="cta" data-close="1">Закрыть</button>`); $('#sheetBody input').select(); }
+      return;
+    }
+
     const share = t.closest('[data-share]');
     if (share) {
       const s = snap();
       const link = s.invite.link;
-      const text = 'Собираю тачку в «Разборке». Заходи в бригаду: после первого собранного проекта получишь 15 000 ₽.';
+      const text = `🔧 Вступай в мою бригаду в «Разборке»! Начни игру по этой ссылке и собери первую машину. Тебе +${fmt(s.invite.rewards.welcome)} ₽, мне +${fmt(s.invite.rewards.reward)} ₽.`;
       try {
         const tg = window.Telegram && window.Telegram.WebApp;
         if (tg && tg.openTelegramLink) {
@@ -1806,7 +1850,7 @@
     ['Разбери донора', 'Выбери разбор. Нажимай, когда указатель попадает в выделенную зону, и забирай детали.', 'delivery', '.delivery-list'],
     ['Поставь деталь', 'В «Проекте» выбери свободный слот и найди в инвентаре совместимый узел.', 'project', '.project'],
     ['Заработай на рынке', 'На рынке ищи недостающие детали, а лишнее выставляй на продажу из гаража.', 'market', '.market'],
-    ['Собери бригаду', 'В гараже открой «Бригаду» и отправь другу ссылку. Награды откроются после его первой сборки.', 'garage', '.ref-card'],
+    ['Собери бригаду', 'В гараже открой «Бригаду» и отправь другу ссылку. Награды откроются после его первой сборки.', 'garage', '.crew-card'],
     ['Дальше сам', 'Цель, донор, детали, сборка. Обучение можно повторить из профиля.'],
   ];
   let tutorialStep = 0;

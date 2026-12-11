@@ -1495,3 +1495,20 @@ body[data-light="dusk"] { --sky:#514965; --horizon:#f09257; --wash:#bb502a19; }
 .host-event img {grid-row:1 / 4;align-self:center;}
 .host-event > :not(img) {grid-column:2;}
 .host-event time {white-space:nowrap;}
+
+.crew-entry,.crew-head,.crew-step,.crew-actions {display:flex;align-items:center;justify-content:space-between;gap:8px}
+.crew-entry {width:100%;margin:0 0 12px;padding:9px 12px;border-radius:14px;background:linear-gradient(110deg,#20232b,#322718);font-size:13px;font-weight:700}
+.crew-entry span {text-align:left;flex:1}
+.crew-entry b,.crew-head b,.crew-step b,.crew-total {color:var(--acc)}
+.crew-entry img {object-fit:contain}
+.crew-card {background:radial-gradient(ellipse at 100% 0,#45341b,transparent 53%),var(--panel)}
+.crew-total {font-size:30px;font-weight:900;letter-spacing:-.04em}
+#crew .ref-line {font-size:13px;color:#b9bec8;overflow-wrap:anywhere}
+.crew-actions {margin-top:14px}
+.crew-actions button {flex:1;padding:8px 4px;min-height:44px;font-size:13px}
+.crew-track {display:flex;gap:4px;margin:16px 0 8px}
+.crew-track i {height:6px;border-radius:4px;flex:1;background:#393c43}
+.crew-track i.done {background:var(--acc)}
+.crew-step {padding:6px 0;font-size:13px}
+.crew-step.done,.crew-step.done b,.welcome-task {color:#8ae8b4}
+.welcome-task {margin:0 0 10px;font-size:13px}

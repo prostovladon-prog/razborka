@@ -136,6 +136,7 @@ function readBody(req) {
   });
 }
 
+const claimSubscription = require('./subscription.js').subscriptionChecker(BOT_TOKEN);
 const routes = {
   'POST /api/game': async (req, res, body) => {
     const failure = {};
@@ -150,7 +151,7 @@ const routes = {
       game.refreshSystemLots(4);
       const code = start || (DEV ? value : null);
       let inviteError;
-      if (newcomer && code) {
+      if (newcomer && /^R[A-Z0-9]{1,16}$/.test(code || '')) {
         try { game.applyRef({ userId: id, code, key: 'ref:' + id }); }
         catch (error) { inviteError = error.message; }
       }
@@ -166,7 +167,8 @@ const routes = {
     }
     if (action === 'state') return json(res, 200, { view: playerView(id) });
     let result;
-    if (action === 'setNickname') result = game.setNickname(id, value);
+    if (action === 'claimSubscription') result = await claimSubscription(game, id);
+    else if (action === 'setNickname') result = game.setNickname(id, value);
     else if (action === 'finishTutorial') game.finishTutorial(id);
     else if (action === 'markNotificationsRead') game.markNotificationsRead(id);
     else if (actions.has(action) && value && typeof value === 'object' &&

@@ -5,3 +5,4 @@ if (r.failed) process.exitCode = 1;
 
 require('./test-market.js');
 require('./test-telegram.js');
+require('./test-rewards.js');
